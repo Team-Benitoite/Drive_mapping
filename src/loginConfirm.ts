@@ -20,6 +20,10 @@ async function relayCode(key: string, authCode: string) {
 
 async function confirm() {
   retry.hidden = true;
+  if (params.get('legacy') === '1') {
+    result.textContent = '旧版のログイン画面から送信されたメールです。ログインを始めた端末で画面を再読み込みし、もう一度ログインして、新しく届いたメールを開いてください。';
+    return;
+  }
   if (code && confirmKey) {
     try {
       const { data, error } = await relayCode(confirmKey, code);

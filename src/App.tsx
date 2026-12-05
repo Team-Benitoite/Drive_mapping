@@ -15,7 +15,6 @@ import RoutesIndexPage from './pages/RoutesIndexPage';
 import SignupPage from './pages/SignupPage';
 import {
   clearPendingAuthMarker,
-  PENDING_LOGIN_STORAGE_KEY,
   PENDING_SIGNUP_STORAGE_KEY,
   readPendingAuthMarker,
   useAuth,
@@ -87,12 +86,10 @@ export default function App() {
   const [locationKey, setLocationKey] = useState(window.location.href);
   const {
     accountDeleteReady,
-    clearLoginCallbackReady,
     clearSignupCallbackReady,
     emailChangeReady,
     hasSupabaseEnv,
     initialAuthReturnTo,
-    loginCallbackReady,
     passwordChangeReady,
     signupCallbackReady,
     user,
@@ -157,28 +154,11 @@ export default function App() {
       return;
     }
 
-    if (loginCallbackReady && route.name !== 'login') {
-      const pendingLogin = readPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-      const target = sanitizeReturnPath(
-        initialAuthReturnTo ||
-          (typeof pendingLogin?.returnTo === 'string'
-            ? pendingLogin.returnTo
-            : '/'),
-        '/',
-      );
-      clearLoginCallbackReady();
-      clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-      if (target !== new URL(window.location.href).pathname) {
-        navigate(target);
-      }
-    }
   }, [
     accountDeleteReady,
-    clearLoginCallbackReady,
     clearSignupCallbackReady,
     emailChangeReady,
     initialAuthReturnTo,
-    loginCallbackReady,
     passwordChangeReady,
     route.name,
     signupCallbackReady,

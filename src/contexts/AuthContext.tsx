@@ -17,7 +17,6 @@ import { getErrorMessage } from '../utils/errors';
 
 export type AuthCallbackAction =
   | 'signup'
-  | 'login'
   | 'password_change'
   | 'delete_account'
   | 'email_change'
@@ -25,7 +24,6 @@ export type AuthCallbackAction =
 
 export const PENDING_DELETE_STORAGE_KEY = 'dm_pending_delete_account';
 export const PENDING_PASSWORD_STORAGE_KEY = 'dm_pending_password_change';
-export const PENDING_LOGIN_STORAGE_KEY = 'dm_pending_login';
 export const PENDING_SIGNUP_STORAGE_KEY = 'dm_pending_signup';
 export const VERIFIED_DELETE_SIGNAL_KEY = 'dm_delete_link_verified_at';
 export const VERIFIED_PASSWORD_SIGNAL_KEY = 'dm_password_link_verified_at';
@@ -45,7 +43,6 @@ interface InitialUrlAuthSnapshot {
 function parseAuthCallbackAction(raw: string | null): AuthCallbackAction {
   if (
     raw === 'signup' ||
-    raw === 'login' ||
     raw === 'password_change' ||
     raw === 'delete_account' ||
     raw === 'email_change'
@@ -208,8 +205,6 @@ export interface AuthContextValue {
   clearPasswordChangeReady: () => void;
   emailChangeReady: boolean;
   clearEmailChangeReady: () => void;
-  loginCallbackReady: boolean;
-  clearLoginCallbackReady: () => void;
   signupCallbackReady: boolean;
   clearSignupCallbackReady: () => void;
   initialAuthReturnTo: string | null;
@@ -242,7 +237,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accountDeleteReady, setAccountDeleteReady] = useState(false);
   const [passwordChangeReady, setPasswordChangeReady] = useState(false);
   const [emailChangeReady, setEmailChangeReady] = useState(false);
-  const [loginCallbackReady, setLoginCallbackReady] = useState(false);
   const [signupCallbackReady, setSignupCallbackReady] = useState(false);
   const authTransitioningRef = useRef(false);
   const consumedInitialCallbackRef = useRef(false);
@@ -265,10 +259,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearEmailChangeReady = useCallback(() => {
     setEmailChangeReady(false);
-  }, []);
-
-  const clearLoginCallbackReady = useCallback(() => {
-    setLoginCallbackReady(false);
   }, []);
 
   const clearSignupCallbackReady = useCallback(() => {
@@ -305,7 +295,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authenticatedUser.id,
       );
       const pendingSignup = readPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
-      const pendingLogin = readPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
 
       if (
         INITIAL_URL_AUTH.authAction === 'delete_account' &&
@@ -375,19 +364,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (
-        (INITIAL_URL_AUTH.authAction === 'login' ||
-          (INITIAL_URL_AUTH.pathname === '/login' &&
-            INITIAL_URL_AUTH.hasAuthTokens)) &&
-        !consumedInitialCallbackRef.current &&
-        (INITIAL_URL_AUTH.hasAuthTokens || event === 'SIGNED_IN')
-      ) {
-        consumedInitialCallbackRef.current = true;
-        setLoginCallbackReady(true);
-        stripAuthCallbackParamsFromUrl();
-        return;
-      }
-
       if (event === 'SIGNED_IN' && pendingDelete) {
         setAccountDeleteReady(true);
         try {
@@ -418,11 +394,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (event === 'SIGNED_IN' && pendingSignup) {
         setSignupCallbackReady(true);
-        return;
-      }
-
-      if (event === 'SIGNED_IN' && pendingLogin) {
-        setLoginCallbackReady(true);
         return;
       }
 
@@ -478,7 +449,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccountDeleteReady(false);
         setPasswordChangeReady(false);
         setEmailChangeReady(false);
-        setLoginCallbackReady(false);
         setSignupCallbackReady(false);
       }
 
@@ -541,8 +511,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearPasswordChangeReady,
       emailChangeReady,
       clearEmailChangeReady,
-      loginCallbackReady,
-      clearLoginCallbackReady,
       signupCallbackReady,
       clearSignupCallbackReady,
       initialAuthReturnTo: INITIAL_URL_AUTH.returnTo,
@@ -553,14 +521,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authError,
       clearAccountDeleteReady,
       clearEmailChangeReady,
-      clearLoginCallbackReady,
       clearPasswordChangeReady,
       clearPasswordRecovery,
       clearSignupCallbackReady,
       emailChangeReady,
       isPasswordRecovery,
       loading,
-      loginCallbackReady,
       passwordChangeReady,
       profile,
       setAuthTransitioning,

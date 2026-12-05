@@ -153,3 +153,16 @@ test('入力画面に戻ると確認待ちを取り消す', async ({ page }) => 
   await expect(page.locator('#login-password')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
+
+test('旧形式のメールを開いてもアプリ側のセッションを作らない', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route('http://127.0.0.1:41749/**', async (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    await route.fulfill({ json: {} });
+  });
+  await page.goto('/login?auth_action=login&returnTo=%2F#access_token=old&refresh_token=old&type=magiclink');
+  await expect(page.getByRole('status')).toContainText('旧版のログイン画面');
+  await expect(page).toHaveURL(/\/login-confirm\.html$/);
+  expect(await page.evaluate(() => localStorage.getItem('sb-127-auth-token'))).toBeNull();
+  expect(requests).toEqual([]);
+});

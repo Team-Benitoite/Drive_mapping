@@ -1,12 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import HelpTip from '../components/HelpTip';
 import PasswordResetModal from '../components/PasswordResetModal';
-import {
-  clearPendingAuthMarker,
-  PENDING_LOGIN_STORAGE_KEY,
-  stripAuthCallbackParamsFromUrl,
-  useAuth,
-} from '../contexts/AuthContext';
+import { useAuth } from '../contexts/AuthContext';
 import { beginLogin, endLogin, finishLogin, sendLoginEmail } from '../lib/loginHandoff';
 import {
   clearLoginAttempt, expiredLoginMessage, readLoginAttempt, type LoginAttempt,
@@ -21,12 +16,7 @@ import {
 import { getErrorMessage } from '../utils/errors';
 
 export default function LoginPage() {
-  const {
-    clearLoginCallbackReady,
-    loginCallbackReady,
-    profile,
-    user,
-  } = useAuth();
+  const { profile, user } = useAuth();
   const [attempt, setAttempt] = useState(readLoginAttempt);
   const step = attempt ? 'verify_link' : 'credentials';
   const [email, setEmail] = useState(attempt?.email || '');
@@ -49,15 +39,6 @@ export default function LoginPage() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
-
-  useEffect(() => {
-    // Already-issued links from the previous version can still finish their callback.
-    if (attempt || !loginCallbackReady || !user) return;
-    clearLoginCallbackReady();
-    clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-    stripAuthCallbackParamsFromUrl();
-    navigate(returnTo);
-  }, [attempt, clearLoginCallbackReady, loginCallbackReady, returnTo, user]);
 
   useEffect(() => {
     if (!attempt || submitting || !supabase) return;
@@ -188,7 +169,7 @@ export default function LoginPage() {
     }
   }
 
-  if (user && !attempt && !loginCallbackReady) {
+  if (user && !attempt) {
     return (
       <section className="form-panel">
         <h1>ログイン</h1>
