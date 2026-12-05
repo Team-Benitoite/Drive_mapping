@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import HelpTip from '../components/HelpTip';
 import JapanMap from '../components/JapanMap';
+import WelcomeTutorialModal, {
+  WELCOME_TUTORIAL_STORAGE_KEY,
+} from '../components/WelcomeTutorialModal';
+import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { getRouteGoogleMapsUrl } from '../utils/googleMaps';
 import { getPrefectureName } from '../utils/prefectures';
@@ -9,10 +13,35 @@ import { getErrorMessage } from '../utils/errors';
 import type { PrefectureCounts, TopPrefecture } from '../types/models';
 
 export default function HomePage() {
+  const { isPasswordRecovery } = useAuth();
   const [counts, setCounts] = useState<PrefectureCounts>({});
   const [topPrefectures, setTopPrefectures] = useState<TopPrefecture[]>([]);
   const [popularRoutes, setPopularRoutes] = useState<Record<number, TopPrefecture>>({});
   const [error, setError] = useState('');
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+
+  useEffect(() => {
+    if (isPasswordRecovery) return;
+    try {
+      const seen = window.localStorage.getItem(WELCOME_TUTORIAL_STORAGE_KEY);
+      if (seen !== '1') {
+        setTutorialOpen(true);
+      }
+    } catch {
+      setTutorialOpen(true);
+    }
+  }, [isPasswordRecovery]);
+
+  const handleCloseTutorial = useCallback((dontShowAgain: boolean) => {
+    if (dontShowAgain) {
+      try {
+        window.localStorage.setItem(WELCOME_TUTORIAL_STORAGE_KEY, '1');
+      } catch {
+        // ストレージ制限環境では閉じた状態のみ反映
+      }
+    }
+    setTutorialOpen(false);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,9 +152,35 @@ export default function HomePage() {
             usage="気になる都道府県マスをクリックするとその地域の投稿一覧へ移動します。盤面はドラッグで移動でき、マウスホイールや右下ボタン（スマホは2本指ピンチ）で拡大・縮小できます。"
           />
         </div>
+
+        <button
+          type="button"
+          className="game-header-btn tutorial-guide-btn"
+          onClick={() => setTutorialOpen(true)}
+        >
+          <svg
+            viewBox="0 0 20 20"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 4.5C2.5 3.67 3.17 3 4 3H9.5V16.5H4C3.17 16.5 2.5 15.83 2.5 15V4.5Z" />
+            <path d="M17.5 4.5C17.5 3.67 16.83 3 16 3H10.5V16.5H16C16.83 16.5 17.5 15.83 17.5 15V4.5Z" />
+          </svg>
+          使い方ガイド（チュートリアル）
+        </button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <JapanMap counts={counts} topPrefectures={topPrefectures} popularRoutes={popularRoutes} />
+      <WelcomeTutorialModal
+        open={tutorialOpen}
+        onClose={handleCloseTutorial}
+      />
     </div>
   );
 }

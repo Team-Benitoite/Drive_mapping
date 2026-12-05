@@ -230,6 +230,7 @@ textarea {
 
 .home-page-heading {
   margin-bottom: 12px;
+  align-items: center;
 }
 
 .page-heading h1 {
@@ -3912,6 +3913,406 @@ button.otp-text-btn:disabled {
 }
 
 /* ==========================================================================
+   ウェルカム＆操作説明ポップアップ（チュートリアルモーダル）
+   ========================================================================== */
+
+button.tutorial-guide-btn {
+  background: #fef9c3;
+  color: var(--game-dark);
+  padding: 9px 16px;
+  font-size: 13px;
+}
+
+button.tutorial-guide-btn:hover {
+  background: var(--game-yellow);
+  color: var(--game-dark);
+}
+
+@keyframes tutorialOverlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes tutorialPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(38px) scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.02);
+  }
+  84% {
+    transform: translateY(3px) scale(0.995);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tutorialStepSlideNext {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes tutorialStepSlidePrev {
+  from {
+    opacity: 0;
+    transform: translateX(-24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes tutorialFloatBob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.tutorial-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  animation: tutorialOverlayFadeIn 0.22s ease-out forwards;
+}
+
+.tutorial-modal-card {
+  width: min(520px, 100%);
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  background: #ffffff;
+  border: 3.5px solid var(--game-dark);
+  border-radius: 22px;
+  box-shadow: var(--game-shadow-lg);
+  padding: 20px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: tutorialPopIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tutorial-modal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tutorial-step-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border: 2px solid var(--game-dark);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--game-dark);
+  background: var(--game-yellow);
+  box-shadow: none;
+}
+
+.tutorial-step-badge.is-map {
+  background: #bae6fd;
+}
+
+.tutorial-step-badge.is-discover {
+  background: #bbf7d0;
+}
+
+.tutorial-step-badge.is-create {
+  background: #fed7aa;
+}
+
+.tutorial-step-badge.is-ready {
+  background: #fecdd3;
+}
+
+button.tutorial-close-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 2.5px solid var(--game-dark);
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--game-dark);
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: none;
+}
+
+button.tutorial-close-btn:hover,
+button.tutorial-close-btn:active {
+  background: var(--game-yellow);
+  color: var(--game-dark);
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+
+.tutorial-step-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.tutorial-step-stage.is-dir-next {
+  animation: tutorialStepSlideNext 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.tutorial-step-stage.is-dir-prev {
+  animation: tutorialStepSlidePrev 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.tutorial-visual-frame {
+  width: 100%;
+  padding: 12px 14px;
+  border: 2.5px solid var(--game-dark);
+  border-radius: 16px;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none;
+}
+
+.tutorial-visual-frame.is-welcome {
+  background: #fef9c3;
+}
+
+.tutorial-visual-frame.is-map {
+  background: #e0f2fe;
+}
+
+.tutorial-visual-frame.is-discover {
+  background: #dcfce7;
+}
+
+.tutorial-visual-frame.is-create {
+  background: #ffedd5;
+}
+
+.tutorial-visual-frame.is-ready {
+  background: #ffe4e6;
+}
+
+.tutorial-visual-float {
+  width: min(260px, 100%);
+  animation: tutorialFloatBob 2.8s ease-in-out infinite;
+}
+
+.tutorial-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.tutorial-step-title {
+  margin: 4px 0 0;
+  font-size: clamp(19px, 3vw, 22px);
+  font-weight: 900;
+  line-height: 1.35;
+  color: var(--game-dark);
+  text-wrap: balance;
+  animation: tutorialFloatBob 3.4s ease-in-out infinite;
+}
+
+.tutorial-step-body {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.7;
+  color: #334155;
+}
+
+.tutorial-step-hint {
+  margin: 0;
+  padding: 7px 12px;
+  border: 2px dashed #94a3b8;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #475569;
+  line-height: 1.45;
+  box-shadow: none;
+}
+
+.tutorial-dots-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+button.tutorial-dot {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  padding: 0;
+  border: 2px solid var(--game-dark);
+  border-radius: 999px;
+  background: #e2e8f0;
+  box-shadow: none;
+  transition:
+    width 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.18s ease,
+    transform 0.14s ease;
+}
+
+button.tutorial-dot:hover {
+  background: #fde047;
+  transform: scale(1.15);
+  box-shadow: none;
+}
+
+button.tutorial-dot.is-active {
+  width: 28px;
+  background: var(--game-yellow);
+  box-shadow: none;
+}
+
+.tutorial-dismiss-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto;
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+  cursor: var(--cursor-pointer);
+  user-select: none;
+}
+
+.tutorial-dismiss-check input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--game-blue);
+  box-shadow: none;
+  cursor: var(--cursor-pointer);
+}
+
+.tutorial-nav-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+button.tutorial-nav-btn {
+  flex: 1 1 0;
+  border-radius: 14px;
+  border: 2.5px solid var(--game-dark);
+  padding: 11px 16px;
+  font-size: 14px;
+  font-weight: 900;
+  box-shadow: none;
+}
+
+button.tutorial-nav-btn.is-prev {
+  background: #f8fafc;
+  color: var(--game-dark);
+}
+
+button.tutorial-nav-btn.is-prev:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: var(--game-dark);
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+
+button.tutorial-nav-btn.is-prev:disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+  border-color: #cbd5e1;
+  box-shadow: none;
+  transform: none;
+}
+
+button.tutorial-nav-btn.is-next {
+  background: var(--game-yellow);
+  color: var(--game-dark);
+}
+
+button.tutorial-nav-btn.is-next:hover {
+  background: #fde047;
+  color: var(--game-dark);
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+
+button.tutorial-nav-btn.is-start {
+  background: linear-gradient(180deg, #ff6b4a 0%, #ef4444 100%);
+  color: #ffffff;
+}
+
+button.tutorial-nav-btn.is-start:hover {
+  background: linear-gradient(180deg, #ff8164 0%, #dc2626 100%);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+
+@media (max-width: 600px) {
+  button.tutorial-guide-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .tutorial-modal-card {
+    padding: 16px 16px 18px;
+    gap: 12px;
+  }
+
+  .tutorial-visual-float {
+    width: min(215px, 100%);
+  }
+
+  .tutorial-step-body {
+    font-size: 13.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-modal-overlay,
+  .tutorial-modal-card,
+  .tutorial-step-stage,
+  .tutorial-visual-float,
+  .tutorial-step-title {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
    外枠以外の内部要素の影（box-shadow）を解除（日本地図エリアは除外）
    ========================================================================== */
 
@@ -3925,6 +4326,7 @@ button.otp-text-btn:disabled {
   .auth-dropdown-menu,
   .account-modal-content,
   .confirm-modal-card,
+  .tutorial-modal-card,
   .game-mobile-card
 ) :is(
   button,
@@ -3951,6 +4353,7 @@ button.otp-text-btn:disabled {
   .auth-dropdown-menu,
   .account-modal-content,
   .confirm-modal-card,
+  .tutorial-modal-card,
   .game-mobile-card
 ) :is(
   button,
@@ -3977,6 +4380,7 @@ button.otp-text-btn:disabled {
   .auth-dropdown-menu,
   .account-modal-content,
   .confirm-modal-card,
+  .tutorial-modal-card,
   .game-mobile-card
 ) :is(
   button,
