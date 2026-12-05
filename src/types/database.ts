@@ -303,6 +303,14 @@ export interface Database {
     };
     Views: Record<never, never>;
     Functions: {
+      begin_login_handoff: { Args: Record<PropertyKey, never>; Returns: string };
+      prepare_login_email: { Args: { p_wait_key: string }; Returns: string | null };
+      confirm_login_email: {
+        Args: { p_confirm_key: string; p_auth_code: string };
+        Returns: boolean;
+      };
+      read_login_handoff: { Args: { p_wait_key: string }; Returns: string | null };
+      end_login_handoff: { Args: { p_wait_key: string }; Returns: undefined };
       delete_user: {
         Args: Record<PropertyKey, never>;
         Returns: undefined;

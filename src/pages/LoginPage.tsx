@@ -6,8 +6,11 @@ import {
   PENDING_LOGIN_STORAGE_KEY,
   stripAuthCallbackParamsFromUrl,
   useAuth,
-  writePendingAuthMarker,
 } from '../contexts/AuthContext';
+import { beginLogin, endLogin, finishLogin, sendLoginEmail } from '../lib/loginHandoff';
+import {
+  clearLoginAttempt, expiredLoginMessage, readLoginAttempt, type LoginAttempt,
+} from '../lib/loginAttempt';
 import { supabase } from '../lib/supabase';
 import {
   getAuthHref,
@@ -17,21 +20,20 @@ import {
 } from '../utils/navigation';
 import { getErrorMessage } from '../utils/errors';
 
-type LoginStep = 'credentials' | 'verify_link';
-
 export default function LoginPage() {
   const {
     clearLoginCallbackReady,
     loginCallbackReady,
     profile,
-    setAuthTransitioning,
     user,
   } = useAuth();
-  const [step, setStep] = useState<LoginStep>('credentials');
-  const [email, setEmail] = useState('');
+  const [attempt, setAttempt] = useState(readLoginAttempt);
+  const step = attempt ? 'verify_link' : 'credentials';
+  const [email, setEmail] = useState(attempt?.email || '');
   const [password, setPassword] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
-  const [handoffPending, setHandoffPending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(() =>
+    Math.max(0, Math.ceil(((attempt?.sentAt || 0) + 60000 - Date.now()) / 1000)));
+  const [finishing, setFinishing] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -39,15 +41,6 @@ export default function LoginPage() {
   const returnTo = getAuthReturnPath();
   const accountName: string =
     profile?.name || user?.user_metadata?.name || user?.email || 'ユーザー';
-
-  function getLoginRedirectUrl(): string {
-    const url = new URL('/login', window.location.origin);
-    url.searchParams.set('auth_action', 'login');
-    if (returnTo && returnTo !== '/') {
-      url.searchParams.set('returnTo', returnTo);
-    }
-    return url.toString();
-  }
 
   useEffect(() => {
     if (resendCooldown <= 0) return undefined;
@@ -58,27 +51,68 @@ export default function LoginPage() {
   }, [resendCooldown]);
 
   useEffect(() => {
-    if (handoffPending || !user) return;
+    // Already-issued links from the previous version can still finish their callback.
+    if (attempt || !loginCallbackReady || !user) return;
+    clearLoginCallbackReady();
+    clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
+    stripAuthCallbackParamsFromUrl();
+    navigate(returnTo);
+  }, [attempt, clearLoginCallbackReady, loginCallbackReady, returnTo, user]);
 
-    const matchesWaitingEmail =
-      step === 'verify_link' &&
-      user.email?.toLowerCase() === email.trim().toLowerCase();
+  useEffect(() => {
+    if (!attempt || submitting || !supabase) return;
+    const waiting = attempt;
+    const client = supabase;
+    let stopped = false;
+    let timer: number;
+    let reconnecting = false;
 
-    if (matchesWaitingEmail || loginCallbackReady) {
-      clearLoginCallbackReady();
-      clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-      stripAuthCallbackParamsFromUrl();
-      navigate(returnTo);
+    function expire() {
+      clearLoginAttempt(waiting);
+      setAttempt(null);
+      setSuccess('');
+      setError(expiredLoginMessage);
     }
-  }, [
-    clearLoginCallbackReady,
-    email,
-    handoffPending,
-    loginCallbackReady,
-    returnTo,
-    step,
-    user,
-  ]);
+
+    async function poll() {
+      if (stopped) return;
+      if (Date.now() >= waiting.expiresAt) return expire();
+      const { data: code, error: pollError } = await client.rpc('read_login_handoff', {
+        p_wait_key: waiting.waitKey,
+      });
+      if (stopped) return;
+      if (pollError?.code === 'P0002') return expire();
+      if (pollError && !reconnecting) {
+        reconnecting = true;
+        setError('確認結果を取得できません。接続を確認してください。自動で再試行します。');
+      } else if (!pollError && reconnecting) {
+        reconnecting = false;
+        setError('');
+      }
+      if (code) {
+        setFinishing(true);
+        try {
+          await finishLogin(waiting, code, () => !stopped);
+          if (!stopped) {
+            endLogin(waiting);
+            navigate(waiting.returnTo);
+          }
+        } catch {
+          if (!stopped) setError('ログインを完了できませんでした。確認リンクを再送信してください。');
+        } finally {
+          if (!stopped) setFinishing(false);
+        }
+        return;
+      }
+      timer = window.setTimeout(poll, pollError ? 5000 : 2000);
+    }
+
+    void poll();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [attempt, submitting]);
 
   async function handleLogout() {
     setError('');
@@ -121,99 +155,40 @@ export default function LoginPage() {
     }
 
     setSubmitting(true);
-    setHandoffPending(true);
-    setAuthTransitioning(true);
-
     try {
-      const result = await supabase.auth.signInWithPassword({
-        email: trimmedEmail,
-        password,
-      });
-
-      if (result.error) {
-        setError('メールアドレスまたはパスワードが違います。');
-        return;
-      }
-
-      await supabase.auth.signOut({ scope: 'local' });
-
-      writePendingAuthMarker(PENDING_LOGIN_STORAGE_KEY, {
-        email: trimmedEmail,
-        returnTo,
-      });
-
-      const { error: linkError } = await supabase.auth.signInWithOtp({
-        email: trimmedEmail,
-        options: {
-          shouldCreateUser: false,
-          emailRedirectTo: getLoginRedirectUrl(),
-        },
-      });
-
-      setStep('verify_link');
-
-      if (linkError) {
-        clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-        setError(
-          getErrorMessage(
-            linkError,
-            '確認リンクの送信に失敗しました。再送信ボタンをお試しください。',
-          ),
-        );
-      } else {
-        setResendCooldown(60);
-        setSuccess(
-          'ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。',
-        );
-      }
-    } catch {
-      setError(
-        'Supabaseに接続できません。.env の VITE_SUPABASE_URL と VITE_SUPABASE_ANON_KEY を確認してください。',
-      );
+      const waiting = await beginLogin(trimmedEmail, password, returnTo);
+      setPassword('');
+      setAttempt(waiting);
+      await deliverEmail(waiting);
+    } catch (err) {
+      setError(getErrorMessage(err, 'ログインを開始できませんでした。接続を確認してください。'));
     } finally {
       setSubmitting(false);
-      setHandoffPending(false);
-      setAuthTransitioning(false);
     }
+  }
+
+  async function deliverEmail(waiting: LoginAttempt) {
+    const sent = await sendLoginEmail(waiting);
+    setAttempt(sent);
+    setResendCooldown(60);
+    setSuccess('ご登録のメールアドレスに確認リンクを送信しました。');
   }
 
   async function handleResendLink() {
-    if (!supabase || resendCooldown > 0) return;
+    if (!attempt || resendCooldown > 0) return;
+    setSubmitting(true);
     setError('');
     setSuccess('');
-    setSubmitting(true);
-
     try {
-      const trimmedEmail = email.trim();
-      writePendingAuthMarker(PENDING_LOGIN_STORAGE_KEY, {
-        email: trimmedEmail,
-        returnTo,
-      });
-      const { error: linkError } = await supabase.auth.signInWithOtp({
-        email: trimmedEmail,
-        options: {
-          shouldCreateUser: false,
-          emailRedirectTo: getLoginRedirectUrl(),
-        },
-      });
-      if (linkError) throw linkError;
-      setResendCooldown(60);
-      setSuccess(
-        'ご登録のメールアドレスに確認リンクを再送信しました。メール内のリンクをクリックして手続きを完了してください。',
-      );
-    } catch (resendErr) {
-      setError(
-        getErrorMessage(
-          resendErr,
-          '確認リンクの再送信に失敗しました。しばらく待ってからお試しください。',
-        ),
-      );
+      await deliverEmail(attempt);
+    } catch (err) {
+      setError(getErrorMessage(err, '確認リンクの再送信に失敗しました。'));
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (user && step !== 'verify_link' && !handoffPending && !loginCallbackReady) {
+  if (user && !attempt && !loginCallbackReady) {
     return (
       <section className="form-panel">
         <h1>ログイン</h1>
@@ -240,14 +215,14 @@ export default function LoginPage() {
     <section className="form-panel">
       <div className="heading-with-help page-title-with-help">
         <h1>
-          {step === 'credentials' ? 'ログイン' : 'メール確認リンクの送信完了'}
+          {step === 'credentials' ? 'ログイン' : 'メール認証待ち'}
         </h1>
         <HelpTip
           title={step === 'credentials' ? 'ログイン' : '確認リンク認証'}
           description={
             step === 'credentials'
               ? '登録済みのアカウントでサインインする画面です。パスワード確認後に届く確認リンクをクリックしてログインします。'
-              : '送信されたメール内の確認リンクをクリックすると、自動的にログインが完了してページへ戻ります。'
+              : '別の端末で確認リンクを開いても、このタブでログインが完了します。'
           }
           usage={
             step === 'credentials'
@@ -326,7 +301,7 @@ export default function LoginPage() {
           </div>
 
           <p className="meta">
-            メール内の確認リンクをクリックすると、自動的にログインが完了します。
+            このタブを開いたまま、メール内の確認リンクを開いてください。スマホでメールを確認した場合も、このタブでログインが完了します。
           </p>
 
           <div className="otp-actions-stack">
@@ -335,7 +310,7 @@ export default function LoginPage() {
                 type="button"
                 className="otp-text-btn"
                 onClick={handleResendLink}
-                disabled={submitting || resendCooldown > 0}
+                disabled={submitting || finishing || resendCooldown > 0}
               >
                 {resendCooldown > 0
                   ? `再送信まであと ${resendCooldown} 秒`
@@ -345,12 +320,12 @@ export default function LoginPage() {
                 type="button"
                 className="otp-text-btn"
                 onClick={() => {
-                  clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
-                  setStep('credentials');
+                  if (attempt) endLogin(attempt);
+                  setAttempt(null);
                   setError('');
                   setSuccess('');
                 }}
-                disabled={submitting}
+                disabled={submitting || finishing}
               >
                 入力画面に戻る
               </button>

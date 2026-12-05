@@ -48,7 +48,7 @@ Supabase管理画面の Project Settings > API から、Project URL と anon pub
 
 `.env` を変更した後は、起動中の `npm run dev` を停止して再起動してください。
 
-3. SupabaseのSQL Editorで [supabase/schema.sql](supabase/schema.sql) を実行します。
+3. SupabaseのSQL Editorで [supabase/schema.sql](supabase/schema.sql) を実行し、続けて [supabase/login-handoff.sql](supabase/login-handoff.sql) を実行します。既存環境でメールログインを更新する場合は後者だけを適用します。
 
 既存のSupabase環境へGoogle Maps共有URL機能だけを追加する場合は、[supabase/google-maps-migration.sql](supabase/google-maps-migration.sql) を実行してください。
 
@@ -155,16 +155,19 @@ Output Directory: dist
 Install Command: npm install
 ```
 
-5. SupabaseのSQL Editorで、最新版の [supabase/schema.sql](supabase/schema.sql) を実行します。
+5. SupabaseのSQL Editorで、上記セットアップの SQL を適用します。
 
 6. Supabaseの Authentication > URL Configuration に、Vercelで発行されたURLを設定します。
 
 ```text
 Site URL: https://your-vercel-project.vercel.app
 Redirect URLs: https://your-vercel-project.vercel.app
+               https://your-vercel-project.vercel.app/login-confirm.html?attempt=*
 ```
 
-7. SupabaseプロジェクトがPausedの場合は、Resumeしてから動作確認します。
+7. Authentication の Magic Link メールテンプレートで、確認リンクのリンク先が `{{ .ConfirmationURL }}` になっていることを確認します。ログイン時の戻り先と PKCE の認証コードを Supabase が組み立てます。
+
+8. PC でログインし、待機画面を開いたままスマホでメールのリンクを開きます。スマホに「メールを確認しました」と表示され、PC のタブがログイン前のページに戻ることを確認します。同じ端末でメールを開いた場合も元のタブに戻って利用できます。待機は最長15分です。再送後は最新のメールを使ってください。
 
 `vercel.json` でSPA用のリライト設定を入れているため、`/routes/1` や `/profile` を直接開いても `index.html` が表示されます。
 
