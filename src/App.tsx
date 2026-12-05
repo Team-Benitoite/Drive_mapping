@@ -13,7 +13,15 @@ import RouteFormPage from './pages/RouteFormPage';
 import RouteShowPage from './pages/RouteShowPage';
 import RoutesIndexPage from './pages/RoutesIndexPage';
 import SignupPage from './pages/SignupPage';
-import { useAuth } from './contexts/AuthContext';
+import {
+  clearPendingAuthMarker,
+  PENDING_LOGIN_STORAGE_KEY,
+  PENDING_SIGNUP_STORAGE_KEY,
+  readPendingAuthMarker,
+  useAuth,
+} from './contexts/AuthContext';
+import { supabase } from './lib/supabase';
+import { navigate, sanitizeReturnPath } from './utils/navigation';
 
 type AppRoute =
   | { name: 'home' }
@@ -77,7 +85,18 @@ function parseRoute(pathname: string): AppRoute {
 
 export default function App() {
   const [locationKey, setLocationKey] = useState(window.location.href);
-  const { hasSupabaseEnv } = useAuth();
+  const {
+    accountDeleteReady,
+    clearLoginCallbackReady,
+    clearSignupCallbackReady,
+    emailChangeReady,
+    hasSupabaseEnv,
+    initialAuthReturnTo,
+    loginCallbackReady,
+    passwordChangeReady,
+    signupCallbackReady,
+    user,
+  } = useAuth();
 
   useEffect(() => {
     function handlePopState() {
@@ -93,6 +112,78 @@ export default function App() {
     () => parseRoute(new URL(locationKey).pathname),
     [locationKey],
   );
+
+  useEffect(() => {
+    if (!user) return;
+    if (
+      (accountDeleteReady || passwordChangeReady || emailChangeReady) &&
+      route.name !== 'profile'
+    ) {
+      navigate('/profile');
+      return;
+    }
+
+    if (signupCallbackReady && route.name !== 'signup') {
+      const pendingSignup = readPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
+      const target = sanitizeReturnPath(
+        initialAuthReturnTo ||
+          (typeof pendingSignup?.returnTo === 'string'
+            ? pendingSignup.returnTo
+            : '/'),
+        '/',
+      );
+      const fallbackName =
+        (typeof pendingSignup?.name === 'string' && pendingSignup.name.trim()) ||
+        (typeof user.user_metadata?.name === 'string' &&
+          user.user_metadata.name.trim()) ||
+        user.email?.split('@')[0] ||
+        'ユーザー';
+
+      clearSignupCallbackReady();
+      clearPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
+
+      if (supabase) {
+        void supabase
+          .from('profiles')
+          .upsert({ id: user.id, name: fallbackName })
+          .then(() => {
+            if (target !== new URL(window.location.href).pathname) {
+              navigate(target);
+            }
+          });
+      } else if (target !== new URL(window.location.href).pathname) {
+        navigate(target);
+      }
+      return;
+    }
+
+    if (loginCallbackReady && route.name !== 'login') {
+      const pendingLogin = readPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
+      const target = sanitizeReturnPath(
+        initialAuthReturnTo ||
+          (typeof pendingLogin?.returnTo === 'string'
+            ? pendingLogin.returnTo
+            : '/'),
+        '/',
+      );
+      clearLoginCallbackReady();
+      clearPendingAuthMarker(PENDING_LOGIN_STORAGE_KEY);
+      if (target !== new URL(window.location.href).pathname) {
+        navigate(target);
+      }
+    }
+  }, [
+    accountDeleteReady,
+    clearLoginCallbackReady,
+    clearSignupCallbackReady,
+    emailChangeReady,
+    initialAuthReturnTo,
+    loginCallbackReady,
+    passwordChangeReady,
+    route.name,
+    signupCallbackReady,
+    user,
+  ]);
 
   return (
     <Layout showBackToHome={route.name !== 'home'}>

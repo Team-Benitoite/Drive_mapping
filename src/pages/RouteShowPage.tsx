@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import HelpTip from '../components/HelpTip';
-import HumanVerification from '../components/HumanVerification';
 import { googleMapsApiKey, supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -31,14 +30,7 @@ export default function RouteShowPage({ id }: { id: number }) {
   const [busy, setBusy] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
-  const [mapsUnlocked, setMapsUnlocked] = useState(false);
-  const [mapsHumanVerified, setMapsHumanVerified] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setMapsUnlocked(false);
-    setMapsHumanVerified(false);
-  }, [id]);
 
   const owner = useMemo(() => isOwner(route, user), [route, user]);
   const liked = useMemo(
@@ -459,97 +451,48 @@ export default function RouteShowPage({ id }: { id: number }) {
                     <h2 className="google-maps-title">Google Maps経路</h2>
                     <HelpTip
                       title="Google Maps経路"
-                      description="登録された地点情報や共有URLから、実際の地図ルートを開くためのエリアです。不正な連続読み込みを防ぐため確認ステップを設けています。"
-                      usage="ログイン状態または人間確認の後に「マップを表示する」を押すと、Googleマップの経路ボタンや埋め込み地図が表示されます。"
+                      description="登録された地点情報や共有URLから、実際の地図ルートを開くためのエリアです。"
+                      usage="「登録地点から経路を開く」または「保存した共有経路を開く」ボタンを押すと、別タブでGoogleマップの経路案内が開きます。"
                     />
                   </div>
                   <p className="meta">
                     登録地点または保存された共有URLから経路を確認できます。
                   </p>
                 </div>
-                {mapsUnlocked && (
-                  <div className="actions">
-                    {googleMapsDirectionsUrl && (
-                      <a
-                        href={googleMapsDirectionsUrl}
-                        className="button"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        登録地点から経路を開く
-                      </a>
-                    )}
-                    {googleMapsSharedUrl && (
-                      <a
-                        href={googleMapsSharedUrl}
-                        className="button secondary"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        保存した共有経路を開く
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {!mapsUnlocked ? (
-                <div className="maps-protection-gate">
-                  {user ? (
-                    <div className="maps-protection-body">
-                      <p className="maps-protection-desc">
-                        認証済みアカウントで確認済みです。不正な自動読み込みを防ぐため、表示する際は下のボタンを押してください。
-                      </p>
-                      <div className="maps-protection-actions">
-                        <button
-                          type="button"
-                          onClick={() => setMapsUnlocked(true)}
-                        >
-                          マップを表示する
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="maps-protection-body">
-                      <p className="maps-protection-desc">
-                        未認証Botによる連続読み込みを防ぐため、人間確認またはログイン後にGoogleマップ経路・リンクを表示できます。
-                      </p>
-                      <HumanVerification
-                        compact
-                        verified={mapsHumanVerified}
-                        onVerifiedChange={setMapsHumanVerified}
-                        label="人間確認（マップ表示前チェック）"
-                      />
-                      <div className="maps-protection-actions">
-                        <button
-                          type="button"
-                          disabled={!mapsHumanVerified}
-                          onClick={() => setMapsUnlocked(true)}
-                        >
-                          マップを表示する
-                        </button>
-                        <Link
-                          href={getAuthHref('/login')}
-                          className="button secondary"
-                        >
-                          ログインして利用する
-                        </Link>
-                      </div>
-                    </div>
+                <div className="actions">
+                  {googleMapsDirectionsUrl && (
+                    <a
+                      href={googleMapsDirectionsUrl}
+                      className="button"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      登録地点から経路を開く
+                    </a>
+                  )}
+                  {googleMapsSharedUrl && (
+                    <a
+                      href={googleMapsSharedUrl}
+                      className="button secondary"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      保存した共有経路を開く
+                    </a>
                   )}
                 </div>
-              ) : (
-                googleMapsEmbedUrl && (
-                  <div className="google-maps-embed">
-                    <iframe
-                      title={`${route.title}のGoogle Maps経路`}
-                      src={googleMapsEmbedUrl}
-                      loading="lazy"
-                      referrerPolicy="no-referrer-when-downgrade"
-                      allowFullScreen
-                    />
-                  </div>
-                )
+              </div>
+
+              {googleMapsEmbedUrl && (
+                <div className="google-maps-embed">
+                  <iframe
+                    title={`${route.title}のGoogle Maps経路`}
+                    src={googleMapsEmbedUrl}
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                    allowFullScreen
+                  />
+                </div>
               )}
             </section>
           )}

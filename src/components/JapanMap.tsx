@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
-import { createPortal } from 'react-dom';
 import HelpTip from './HelpTip';
-import HumanVerification from './HumanVerification';
-import { useAuth } from '../contexts/AuthContext';
 import { prefectureMap } from '../utils/prefectures';
 import { buildGoogleMapsSearchUrl } from '../utils/googleMaps';
 import { Link, navigate } from '../utils/navigation';
@@ -247,31 +244,12 @@ export default function JapanMap({
   topCardsTitle = '注目の人気ドライブコース',
   showHeatToggle = true,
 }: JapanMapProps) {
-  const { user } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
 
   const [hoveredPref, setHoveredPref] = useState<number | null>(null);
   const [hoveredCardPhoto, setHoveredCardPhoto] = useState<string | null>(null);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-  const [pendingMapsTarget, setPendingMapsTarget] = useState<{
-    title: string;
-    url: string;
-  } | null>(null);
-  const [mapsHumanVerified, setMapsHumanVerified] = useState(false);
-
-  useEffect(() => {
-    if (!pendingMapsTarget) return undefined;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setPendingMapsTarget(null);
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingMapsTarget]);
 
   const displayCards = useMemo(() => {
     if (!showTopCards) return [];
@@ -1122,18 +1100,14 @@ export default function JapanMap({
                     <div className="game-card-info">
                       <p className="game-card-title">{item.title}</p>
                       <div className="game-card-footer">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingMapsTarget({
-                              title: item.title,
-                              url: mapsHref,
-                            })
-                          }
+                        <a
+                          href={mapsHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="game-card-action-link is-maps"
                         >
                           Googleマップを表示
-                        </button>
+                        </a>
                         <Link
                           href={detailHref}
                           className="game-card-action-link is-detail"
@@ -1387,18 +1361,14 @@ export default function JapanMap({
                   <div className="dm-mobile-card-body">
                     <p className="dm-mobile-card-title">{item.title}</p>
                     <div className="game-card-footer dm-mobile-card-actions">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPendingMapsTarget({
-                            title: item.title,
-                            url: mapsHref,
-                          })
-                        }
+                      <a
+                        href={mapsHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="game-card-action-link is-maps"
                       >
                         Googleマップを表示
-                      </button>
+                      </a>
                       <Link
                         href={detailHref}
                         className="game-card-action-link is-detail"
@@ -1413,95 +1383,6 @@ export default function JapanMap({
           </div>
         </div>
       )}
-
-      {pendingMapsTarget &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="maps-gate-modal-title"
-            onClick={() => setPendingMapsTarget(null)}
-          >
-            <div
-              className="confirm-modal-card auth-security-modal-card"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="account-modal-header">
-                <h2 id="maps-gate-modal-title" className="auth-security-modal-title">
-                  Googleマップ表示の確認
-                </h2>
-                <button
-                  type="button"
-                  className="photo-modal-close account-modal-close"
-                  onClick={() => setPendingMapsTarget(null)}
-                  aria-label="閉じる"
-                >
-                  ×
-                </button>
-              </div>
-              <div className="auth-security-modal-body">
-                <p className="maps-gate-target-title">{pendingMapsTarget.title}</p>
-                {user || mapsHumanVerified ? (
-                  <>
-                    <p className="meta auth-security-modal-note">
-                      {user
-                        ? 'ログイン済みアカウントで確認済みです。下のボタンからGoogleマップを開けます。'
-                        : '人間確認が完了しました。下のボタンからGoogleマップを開けます。'}
-                    </p>
-                    <div className="confirm-modal-actions">
-                      <a
-                        href={pendingMapsTarget.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="button confirm-modal-btn auth-security-submit-btn"
-                        onClick={() => setPendingMapsTarget(null)}
-                      >
-                        Googleマップを開く
-                      </a>
-                      <button
-                        type="button"
-                        className="confirm-modal-btn confirm-modal-btn-cancel"
-                        onClick={() => setPendingMapsTarget(null)}
-                      >
-                        キャンセル
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="meta auth-security-modal-note">
-                      自動取得（スパム・スクレイピング）を防ぐため、人間確認を完了するとGoogleマップリンクを表示できます。
-                    </p>
-                    <HumanVerification
-                      compact
-                      verified={mapsHumanVerified}
-                      onVerifiedChange={setMapsHumanVerified}
-                    />
-                    <div className="confirm-modal-actions">
-                      <Link
-                        href="/login"
-                        className="button secondary confirm-modal-btn"
-                        onClick={() => setPendingMapsTarget(null)}
-                      >
-                        ログインする
-                      </Link>
-                      <button
-                        type="button"
-                        className="confirm-modal-btn confirm-modal-btn-cancel"
-                        onClick={() => setPendingMapsTarget(null)}
-                      >
-                        閉じる
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
     </div>
   );
 }

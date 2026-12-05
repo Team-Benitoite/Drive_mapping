@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import AccountDeleteModal from '../components/AccountDeleteModal';
 import AuthGuard from '../components/AuthGuard';
 import HelpTip from '../components/HelpTip';
-import HumanVerification from '../components/HumanVerification';
 import PasswordResetModal from '../components/PasswordResetModal';
 import ProfileAvatar from '../components/ProfileAvatar';
-import { useAuth } from '../contexts/AuthContext';
+import {
+  clearPendingAuthMarker,
+  COMPLETED_PASSWORD_SIGNAL_KEY,
+  PENDING_DELETE_STORAGE_KEY,
+  PENDING_PASSWORD_STORAGE_KEY,
+  useAuth,
+  VERIFIED_DELETE_SIGNAL_KEY,
+  VERIFIED_PASSWORD_SIGNAL_KEY,
+  writePendingAuthMarker,
+} from '../contexts/AuthContext';
 import { profileIconBucket, supabase } from '../lib/supabase';
 import { getErrorMessage } from '../utils/errors';
+import { navigate } from '../utils/navigation';
 import type { ProfileSummary } from '../types/models';
 
 const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type PasswordStep = 'form' | 'pending_link' | 'complete_after_link';
 
 function safeStorageName(file: File): string {
   const extension = file.name.includes('.')
@@ -25,7 +37,17 @@ function safeStorageName(file: File): string {
 }
 
 export default function ProfileSettingsPage() {
-  const { profile: currentProfile, setProfile, user } = useAuth();
+  const {
+    accountDeleteReady,
+    clearAccountDeleteReady,
+    clearEmailChangeReady,
+    clearPasswordChangeReady,
+    emailChangeReady,
+    passwordChangeReady,
+    profile: currentProfile,
+    setProfile,
+    user,
+  } = useAuth();
   const [profile, setLocalProfile] = useState<ProfileSummary | null>(null);
   const [bio, setBio] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -34,12 +56,14 @@ export default function ProfileSettingsPage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
-  const [passwordHumanVerified, setPasswordHumanVerified] = useState(false);
-  const [passwordHumanResetKey, setPasswordHumanResetKey] = useState(0);
-  const [passwordStep, setPasswordStep] = useState<'form' | 'otp'>('form');
-  const [passwordOtpCode, setPasswordOtpCode] = useState('');
+  const [passwordStep, setPasswordStep] = useState<PasswordStep>('form');
   const [passwordResendCooldown, setPasswordResendCooldown] = useState(0);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  const [startingDelete, setStartingDelete] = useState(false);
+  const [deleteLinkSent, setDeleteLinkSent] = useState(false);
+  const [deleteResendCooldown, setDeleteResendCooldown] = useState(0);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   const [newEmail, setNewEmail] = useState('');
   const [loading, setLoading] = useState(true);
@@ -48,6 +72,8 @@ export default function ProfileSettingsPage() {
   const [savingEmail, setSavingEmail] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  const completingPasswordRef = useRef(false);
 
   const passwordMismatch =
     passwordConfirm.length > 0 && password !== passwordConfirm;
@@ -59,6 +85,14 @@ export default function ProfileSettingsPage() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [passwordResendCooldown]);
+
+  useEffect(() => {
+    if (deleteResendCooldown <= 0) return undefined;
+    const timer = window.setTimeout(() => {
+      setDeleteResendCooldown((prev) => Math.max(prev - 1, 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [deleteResendCooldown]);
 
   useEffect(() => {
     if (!avatarFile) {
@@ -100,6 +134,141 @@ export default function ProfileSettingsPage() {
   useEffect(() => {
     void loadSettingsData();
   }, [loadSettingsData]);
+
+  const applyPendingPasswordUpdate = useCallback(async () => {
+    if (
+      !supabase ||
+      completingPasswordRef.current ||
+      password.length < 6 ||
+      password !== passwordConfirm
+    ) {
+      return;
+    }
+
+    completingPasswordRef.current = true;
+    setSavingPassword(true);
+    setError('');
+
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        password,
+      });
+      if (updateError) throw updateError;
+
+      try {
+        window.localStorage.setItem(
+          COMPLETED_PASSWORD_SIGNAL_KEY,
+          String(Date.now()),
+        );
+      } catch {
+        // ignore
+      }
+      clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
+      setCurrentPassword('');
+      setPassword('');
+      setPasswordConfirm('');
+      setPasswordStep('form');
+      setMessage('パスワードを変更しました。');
+    } catch (submitError) {
+      setError(
+        getErrorMessage(submitError, 'パスワードの更新に失敗しました。'),
+      );
+    } finally {
+      setSavingPassword(false);
+      completingPasswordRef.current = false;
+    }
+  }, [password, passwordConfirm]);
+
+  useEffect(() => {
+    if (!emailChangeReady) return;
+    clearEmailChangeReady();
+    setMessage('メールアドレスの変更が完了しました。');
+  }, [clearEmailChangeReady, emailChangeReady]);
+
+  useEffect(() => {
+    if (!accountDeleteReady || !user) return;
+    clearAccountDeleteReady();
+    clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
+    setDeleteLinkSent(false);
+    setDeleteModalOpen(true);
+  }, [accountDeleteReady, clearAccountDeleteReady, user]);
+
+  useEffect(() => {
+    if (!passwordChangeReady || !user) return;
+
+    if (
+      passwordStep === 'pending_link' &&
+      password.length >= 6 &&
+      password === passwordConfirm
+    ) {
+      clearPasswordChangeReady();
+      void applyPendingPasswordUpdate();
+      return;
+    }
+
+    if (passwordStep === 'form') {
+      const timer = window.setTimeout(() => {
+        clearPasswordChangeReady();
+        let recentlyCompletedInOtherTab = false;
+        try {
+          const doneAt = Number(
+            window.localStorage.getItem(COMPLETED_PASSWORD_SIGNAL_KEY) || '0',
+          );
+          recentlyCompletedInOtherTab =
+            doneAt > 0 && Date.now() - doneAt < 10000;
+        } catch {
+          recentlyCompletedInOtherTab = false;
+        }
+
+        if (recentlyCompletedInOtherTab) {
+          setMessage('パスワードを変更しました。');
+        } else {
+          setPasswordStep('complete_after_link');
+          setMessage(
+            'メールの確認リンクによる本人確認が完了しました。新しいパスワードを入力して変更を完了してください。',
+          );
+        }
+      }, 600);
+      return () => window.clearTimeout(timer);
+    }
+
+    clearPasswordChangeReady();
+    return undefined;
+  }, [
+    applyPendingPasswordUpdate,
+    clearPasswordChangeReady,
+    password,
+    passwordChangeReady,
+    passwordConfirm,
+    passwordStep,
+    user,
+  ]);
+
+  useEffect(() => {
+    function handleStorageSignal(event: StorageEvent) {
+      if (event.key === VERIFIED_DELETE_SIGNAL_KEY && deleteLinkSent) {
+        clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
+        setDeleteLinkSent(false);
+        setDeleteModalOpen(true);
+      } else if (
+        event.key === VERIFIED_PASSWORD_SIGNAL_KEY &&
+        passwordStep === 'pending_link'
+      ) {
+        void applyPendingPasswordUpdate();
+      } else if (
+        event.key === COMPLETED_PASSWORD_SIGNAL_KEY &&
+        passwordStep === 'complete_after_link'
+      ) {
+        setPassword('');
+        setPasswordConfirm('');
+        setPasswordStep('form');
+        setMessage('パスワードを変更しました。');
+      }
+    }
+
+    window.addEventListener('storage', handleStorageSignal);
+    return () => window.removeEventListener('storage', handleStorageSignal);
+  }, [applyPendingPasswordUpdate, deleteLinkSent, passwordStep]);
 
   async function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -191,11 +360,6 @@ export default function ProfileSettingsPage() {
       return;
     }
 
-    if (!passwordHumanVerified) {
-      setError('変更前に人間確認（スパム防止）を完了してください。');
-      return;
-    }
-
     setSavingPassword(true);
 
     try {
@@ -206,29 +370,36 @@ export default function ProfileSettingsPage() {
 
       if (reauthError) {
         setError('現在のパスワードが正しくありません。');
-        setPasswordHumanVerified(false);
-        setPasswordHumanResetKey((prev) => prev + 1);
         return;
       }
 
-      const { error: otpError } = await supabase.auth.signInWithOtp({
-        email: user.email,
-        options: { shouldCreateUser: false },
+      writePendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY, {
+        userId: user.id,
       });
 
-      if (otpError) throw otpError;
+      const { error: linkError } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: {
+          shouldCreateUser: false,
+          emailRedirectTo: `${window.location.origin}/profile?auth_action=password_change`,
+        },
+      });
 
-      setPasswordStep('otp');
-      setPasswordOtpCode('');
+      if (linkError) {
+        clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
+        throw linkError;
+      }
+
+      setPasswordStep('pending_link');
       setPasswordResendCooldown(60);
       setMessage(
-        `本人確認のため、「${user.email}」宛てにワンタイム認証コードを送信しました。届いた6桁コードを入力してパスワード変更を完了してください。`,
+        'ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。',
       );
     } catch (submitError) {
       setError(
         getErrorMessage(
           submitError,
-          '本人確認または認証コード送信に失敗しました。',
+          '本人確認または確認リンクの送信に失敗しました。',
         ),
       );
     } finally {
@@ -236,79 +407,56 @@ export default function ProfileSettingsPage() {
     }
   }
 
-  async function handlePasswordOtpSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleCompletePasswordAfterLink(
+    event: FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
     setError('');
     setMessage('');
 
-    if (!supabase || !user || !user.email) {
+    if (!supabase || !user) {
       setError('Supabase環境変数が未設定です。');
       return;
     }
 
-    const token = passwordOtpCode.trim();
-    if (!/^\d{6}$/.test(token)) {
-      setError('メールに届いた6桁の認証コード（半角数字）を入力してください。');
+    if (password.length < 6) {
+      setError('新しいパスワードは6文字以上で入力してください。');
       return;
     }
 
-    if (password !== passwordConfirm || password.length < 6) {
-      setError('新しいパスワードの確認入力が一致していません。最初からやり直してください。');
+    if (password !== passwordConfirm) {
+      setError('新しいパスワードが一致しません。');
       return;
     }
 
-    setSavingPassword(true);
-
-    try {
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email: user.email,
-        token,
-        type: 'email',
-      });
-      if (verifyError) throw verifyError;
-
-      const { error: updateError } = await supabase.auth.updateUser({
-        password,
-      });
-      if (updateError) throw updateError;
-
-      setCurrentPassword('');
-      setPassword('');
-      setPasswordConfirm('');
-      setPasswordOtpCode('');
-      setPasswordStep('form');
-      setPasswordHumanVerified(false);
-      setPasswordHumanResetKey((prev) => prev + 1);
-      setMessage('パスワードを変更しました。');
-    } catch (submitError) {
-      setError(
-        getErrorMessage(
-          submitError,
-          '認証コードの確認またはパスワード変更に失敗しました。',
-        ),
-      );
-    } finally {
-      setSavingPassword(false);
-    }
+    await applyPendingPasswordUpdate();
   }
 
-  async function handleResendPasswordOtp() {
+  async function handleResendPasswordLink() {
     if (!supabase || !user?.email || passwordResendCooldown > 0) return;
     setError('');
     setMessage('');
     setSavingPassword(true);
 
     try {
-      const { error: otpError } = await supabase.auth.signInWithOtp({
-        email: user.email,
-        options: { shouldCreateUser: false },
+      writePendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY, {
+        userId: user.id,
       });
-      if (otpError) throw otpError;
+      const { error: linkError } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: {
+          shouldCreateUser: false,
+          emailRedirectTo: `${window.location.origin}/profile?auth_action=password_change`,
+        },
+      });
+      if (linkError) throw linkError;
       setPasswordResendCooldown(60);
-      setMessage(`「${user.email}」宛てに認証コードを再送信しました。`);
+      setMessage(
+        'ご登録のメールアドレスに確認リンクを再送信しました。メール内のリンクをクリックして手続きを完了してください。',
+      );
     } catch (resendError) {
       setError(
-        getErrorMessage(resendError, '認証コードの再送信に失敗しました。'),
+        getErrorMessage(resendError, '確認リンクの再送信に失敗しました。'),
       );
     } finally {
       setSavingPassword(false);
@@ -337,9 +485,14 @@ export default function ProfileSettingsPage() {
     setMessage('');
 
     try {
-      const { data, error: updateError } = await supabase.auth.updateUser({
-        email: trimmedEmail,
-      });
+      const { data, error: updateError } = await supabase.auth.updateUser(
+        {
+          email: trimmedEmail,
+        },
+        {
+          emailRedirectTo: `${window.location.origin}/profile?auth_action=email_change`,
+        },
+      );
       if (updateError) throw updateError;
 
       setNewEmail('');
@@ -347,7 +500,7 @@ export default function ProfileSettingsPage() {
         setMessage('メールアドレスを更新しました。');
       } else {
         setMessage(
-          '確認メールを送信しました。メール内のリンクを開いてメールアドレス変更を完了してください。',
+          'ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。',
         );
       }
     } catch (submitError) {
@@ -356,6 +509,48 @@ export default function ProfileSettingsPage() {
       );
     } finally {
       setSavingEmail(false);
+    }
+  }
+
+  async function handleStartAccountDelete() {
+    if (!supabase || !user?.email) {
+      setError('メールアドレスが登録されたアカウントでのみ退会手続きを行えます。');
+      return;
+    }
+
+    setStartingDelete(true);
+    setError('');
+    setMessage('');
+
+    try {
+      writePendingAuthMarker(PENDING_DELETE_STORAGE_KEY, {
+        userId: user.id,
+      });
+
+      const { error: linkError } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: {
+          shouldCreateUser: false,
+          emailRedirectTo: `${window.location.origin}/profile?auth_action=delete_account`,
+        },
+      });
+
+      if (linkError) {
+        clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
+        throw linkError;
+      }
+
+      setDeleteLinkSent(true);
+      setDeleteResendCooldown(60);
+    } catch (startErr) {
+      setError(
+        getErrorMessage(
+          startErr,
+          '本人確認用リンクの送信に失敗しました。しばらく待ってからお試しください。',
+        ),
+      );
+    } finally {
+      setStartingDelete(false);
     }
   }
 
@@ -390,7 +585,7 @@ export default function ProfileSettingsPage() {
                 <span className="profile-role-badge">PROFILE</span>
                 <HelpTip
                   title="プロフィール設定"
-                  description="アカウントのアイコン画像・自己紹介文、ログイン用のメールアドレスやパスワードを変更・管理する画面です。"
+                  description="アカウントのアイコン画像・自己紹介文、ログイン用のメールアドレスやパスワード、退会手続きを管理する画面です。"
                   usage="変更したい項目のセクションで新しい内容を入力し、それぞれの保存・変更ボタンを押してください。"
                 />
               </div>
@@ -500,7 +695,7 @@ export default function ProfileSettingsPage() {
                     required
                   />
                   <small>
-                    変更後、確認用メールが送信されます。メール内のリンクを開いて更新を完了してください。
+                    変更後、確認用リンクが送信されます。メール内のリンクをクリックして更新を完了してください。
                   </small>
                 </div>
                 <div className="profile-form-actions">
@@ -516,12 +711,12 @@ export default function ProfileSettingsPage() {
                 <h2>パスワード変更</h2>
                 <HelpTip
                   title="パスワード変更"
-                  description="現在のパスワード確認・人間確認・メールワンタイム認証コードを経て、安全に新しいパスワードへ更新します。"
-                  usage="現在のパスワードと新しいパスワード（確認用を含め2回）を入力し、人間確認後に送信された6桁コードで変更を完了してください。"
+                  description="現在のパスワード確認とメール確認リンクによる本人確認を経て、安全に新しいパスワードへ更新します。"
+                  usage="現在のパスワードと新しいパスワード（確認用を含め2回）を入力して確認リンクを送信し、メール内のリンクをクリックしてください。"
                 />
               </div>
 
-              {passwordStep === 'form' ? (
+              {passwordStep === 'form' && (
                 <form onSubmit={handlePasswordFormSubmit}>
                   <div className="form-field">
                     <div className="form-field-label-row">
@@ -601,88 +796,48 @@ export default function ProfileSettingsPage() {
                     )}
                   </div>
 
-                  <div className="form-field">
-                    <HumanVerification
-                      compact
-                      verified={passwordHumanVerified}
-                      onVerifiedChange={setPasswordHumanVerified}
-                      resetKey={passwordHumanResetKey}
-                    />
-                  </div>
-
                   <div className="profile-form-actions">
                     <button
                       type="submit"
-                      disabled={
-                        savingPassword || passwordMismatch || !passwordHumanVerified
-                      }
+                      disabled={savingPassword || passwordMismatch}
                     >
-                      {savingPassword ? '認証確認中...' : '認証コードを送信して変更する'}
+                      {savingPassword ? '送信中...' : '確認リンクを送信して変更する'}
                     </button>
                   </div>
                 </form>
-              ) : (
-                <form onSubmit={handlePasswordOtpSubmit} className="otp-verify-form">
+              )}
+
+              {passwordStep === 'pending_link' && (
+                <div className="otp-verify-form">
                   <div className="otp-target-banner">
-                    認証コード送信先：<strong>{user?.email || '未登録'}</strong>
+                    確認リンク送信先：<strong>{user?.email || '未登録'}</strong>
                   </div>
-
-                  <div className="form-field">
-                    <div className="form-field-label-row">
-                      <label htmlFor="profile-password-otp-input">
-                        ワンタイム認証コード（6桁）
-                      </label>
-                      <HelpTip
-                        title="ワンタイム認証コード"
-                        description="登録メールアドレスへ送信された6桁の数字コードを入力してパスワード更新を確定します。"
-                      />
-                    </div>
-                    <input
-                      id="profile-password-otp-input"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={passwordOtpCode}
-                      onChange={(event) =>
-                        setPasswordOtpCode(
-                          event.target.value.replace(/[^\d]/g, '').slice(0, 6),
-                        )
-                      }
-                      placeholder="123456"
-                      className="otp-code-input"
-                      required
-                    />
-                  </div>
-
+                  <p className="success" role="status">
+                    ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。
+                  </p>
+                  <p className="meta">
+                    メール内の確認リンクをクリックすると、新しいパスワードへの更新が自動的に完了します。
+                  </p>
                   <div className="otp-actions-stack">
-                    <button
-                      type="submit"
-                      disabled={savingPassword || passwordOtpCode.length !== 6}
-                    >
-                      {savingPassword ? '更新中...' : '認証コードを検証して変更完了'}
-                    </button>
                     <div className="otp-secondary-row">
                       <button
                         type="button"
                         className="otp-text-btn"
-                        onClick={handleResendPasswordOtp}
+                        onClick={handleResendPasswordLink}
                         disabled={savingPassword || passwordResendCooldown > 0}
                       >
                         {passwordResendCooldown > 0
                           ? `再送信まであと ${passwordResendCooldown} 秒`
-                          : '認証コードを再送信する'}
+                          : '確認リンクを再送信する'}
                       </button>
                       <button
                         type="button"
                         className="otp-text-btn"
                         onClick={() => {
+                          clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
                           setPasswordStep('form');
-                          setPasswordOtpCode('');
                           setError('');
                           setMessage('');
-                          setPasswordHumanVerified(false);
-                          setPasswordHumanResetKey((prev) => prev + 1);
                         }}
                         disabled={savingPassword}
                       >
@@ -690,16 +845,150 @@ export default function ProfileSettingsPage() {
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {passwordStep === 'complete_after_link' && (
+                <form onSubmit={handleCompletePasswordAfterLink}>
+                  <p className="meta">
+                    メールの確認リンクが認証されました。新しいパスワードを2回入力して変更を完了してください。
+                  </p>
+                  <div className="form-field">
+                    <label htmlFor="profile-password-complete-input">
+                      新しいパスワード
+                    </label>
+                    <input
+                      id="profile-password-complete-input"
+                      type="password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="6文字以上で入力"
+                      required
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="profile-password-complete-confirm">
+                      新しいパスワード（確認用）
+                    </label>
+                    <input
+                      id="profile-password-complete-confirm"
+                      type="password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={passwordConfirm}
+                      onChange={(event) => setPasswordConfirm(event.target.value)}
+                      placeholder="確認のためもう一度入力"
+                      aria-invalid={passwordMismatch}
+                      required
+                    />
+                    {passwordMismatch && (
+                      <p className="field-inline-error" role="alert">
+                        新しいパスワードが一致しません
+                      </p>
+                    )}
+                  </div>
+                  <div className="profile-form-actions">
+                    <button
+                      type="submit"
+                      disabled={
+                        savingPassword ||
+                        passwordMismatch ||
+                        password.length < 6 ||
+                        !passwordConfirm
+                      }
+                    >
+                      {savingPassword ? '更新中...' : 'パスワードを変更する'}
+                    </button>
+                  </div>
                 </form>
               )}
             </section>
           </div>
+
+          {/* 最下部：アカウント削除（退会）セクション */}
+          <section className="panel account-danger-panel">
+            <div className="heading-with-help section-heading-with-help">
+              <h2>アカウント削除（退会）</h2>
+              <HelpTip
+                title="アカウント削除（退会）"
+                description="アカウントと関連するすべての投稿・写真・プロフィール情報を完全に削除します。"
+                usage="「アカウント削除の手続きへ進む」を押すとメールに本人確認用のリンクが送信され、リンクをクリックすると最終確認画面へ進みます。"
+              />
+            </div>
+            <p className="account-danger-desc">
+              アカウントを削除すると、これまでに投稿したドライブコース・写真・いいね・お気に入り・フォロー情報およびプロフィールがすべて完全に削除され、元に戻すことはできません。
+            </p>
+
+            {deleteLinkSent ? (
+              <div className="otp-verify-form">
+                <div className="otp-target-banner">
+                  本人確認リンク送信先：<strong>{user?.email || '未登録'}</strong>
+                </div>
+                <p className="success" role="status">
+                  ご登録のメールアドレスに本人確認用のリンクを送信しました。メール内のリンクをクリックすると最終確認画面へ進みます。
+                </p>
+                <div className="otp-actions-stack">
+                  <div className="otp-secondary-row">
+                    <button
+                      type="button"
+                      className="otp-text-btn"
+                      onClick={handleStartAccountDelete}
+                      disabled={startingDelete || deleteResendCooldown > 0}
+                    >
+                      {deleteResendCooldown > 0
+                        ? `再送信まであと ${deleteResendCooldown} 秒`
+                        : '本人確認リンクを再送信する'}
+                    </button>
+                    <button
+                      type="button"
+                      className="otp-text-btn"
+                      onClick={() => {
+                        clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
+                        setDeleteLinkSent(false);
+                      }}
+                      disabled={startingDelete}
+                    >
+                      キャンセル
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="profile-form-actions">
+                <button
+                  type="button"
+                  className="danger-button"
+                  onClick={handleStartAccountDelete}
+                  disabled={startingDelete || !user?.email}
+                >
+                  {startingDelete
+                    ? '確認リンクを送信中...'
+                    : 'アカウント削除の手続きへ進む'}
+                </button>
+              </div>
+            )}
+          </section>
 
           <PasswordResetModal
             open={resetModalOpen}
             initialEmail={user?.email || ''}
             onClose={() => setResetModalOpen(false)}
           />
+
+          {user?.id && (
+            <AccountDeleteModal
+              open={deleteModalOpen}
+              userId={user.id}
+              avatarPath={profile?.avatar_path || null}
+              onClose={() => setDeleteModalOpen(false)}
+              onDeleted={() => {
+                setDeleteModalOpen(false);
+                navigate('/');
+              }}
+            />
+          )}
         </section>
       )}
     </AuthGuard>

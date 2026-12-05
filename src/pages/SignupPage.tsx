@@ -1,8 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AuthError, AuthResponse } from '@supabase/supabase-js';
 import HelpTip from '../components/HelpTip';
-import HumanVerification from '../components/HumanVerification';
-import { useAuth } from '../contexts/AuthContext';
+import {
+  clearPendingAuthMarker,
+  PENDING_SIGNUP_STORAGE_KEY,
+  readPendingAuthMarker,
+  stripAuthCallbackParamsFromUrl,
+  useAuth,
+  writePendingAuthMarker,
+} from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { getErrorMessage } from '../utils/errors';
 import {
@@ -12,20 +18,23 @@ import {
   navigate,
 } from '../utils/navigation';
 
-type SignupStep = 'form' | 'verify';
-type OtpVerifyMode = 'signup' | 'email';
+type SignupStep = 'form' | 'verify_link';
+type LinkResendMode = 'signup' | 'email';
 
 export default function SignupPage() {
-  const { setAuthTransitioning, user } = useAuth();
+  const {
+    clearSignupCallbackReady,
+    profile,
+    setAuthTransitioning,
+    signupCallbackReady,
+    user,
+  } = useAuth();
   const [step, setStep] = useState<SignupStep>('form');
-  const [otpVerifyMode, setOtpVerifyMode] = useState<OtpVerifyMode>('signup');
+  const [linkResendMode, setLinkResendMode] = useState<LinkResendMode>('signup');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
-  const [humanVerified, setHumanVerified] = useState(false);
-  const [humanResetKey, setHumanResetKey] = useState(0);
-  const [otpCode, setOtpCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [transitioning, setTransitioning] = useState(false);
 
@@ -37,6 +46,15 @@ export default function SignupPage() {
   const passwordMismatch =
     passwordConfirm.length > 0 && password !== passwordConfirm;
 
+  const getSignupRedirectUrl = useCallback((): string => {
+    const url = new URL('/signup', window.location.origin);
+    url.searchParams.set('auth_action', 'signup');
+    if (returnTo && returnTo !== '/') {
+      url.searchParams.set('returnTo', returnTo);
+    }
+    return url.toString();
+  }, [returnTo]);
+
   useEffect(() => {
     if (resendCooldown <= 0) return undefined;
     const timer = window.setTimeout(() => {
@@ -45,30 +63,78 @@ export default function SignupPage() {
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
 
-  useEffect(() => {
-    if (
-      step === 'verify' &&
-      !transitioning &&
-      user &&
-      user.email?.toLowerCase() === email.trim().toLowerCase()
-    ) {
-      navigate(returnTo);
-    }
-  }, [step, transitioning, user, email, returnTo]);
+  const finalizeProfileAndNavigate = useCallback(
+    async (
+      userId: string,
+      userEmail?: string | null,
+      metaName?: unknown,
+    ) => {
+      if (supabase) {
+        const pendingMarker = readPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
+        const markerName =
+          typeof pendingMarker?.name === 'string'
+            ? pendingMarker.name.trim()
+            : '';
+        const metaDisplayName =
+          typeof metaName === 'string' ? metaName.trim() : '';
+        const trimmedName =
+          name.trim() ||
+          markerName ||
+          metaDisplayName ||
+          (userEmail || email).trim().split('@')[0] ||
+          'ユーザー';
 
-  async function finalizeProfileAndNavigate(userId: string) {
-    if (!supabase) return;
-    const trimmedName = name.trim() || email.trim().split('@')[0] || 'ユーザー';
-    const { error: profileError } = await supabase.from('profiles').upsert({
-      id: userId,
-      name: trimmedName,
-    });
-    if (profileError) {
-      setSuccess(
-        'ユーザー登録とメール認証が完了しました。プロフィールを準備しています...',
+        await supabase.from('profiles').upsert({
+          id: userId,
+          name: trimmedName,
+        });
+      }
+
+      clearSignupCallbackReady();
+      clearPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
+      stripAuthCallbackParamsFromUrl();
+      navigate(returnTo);
+    },
+    [clearSignupCallbackReady, email, name, returnTo],
+  );
+
+  useEffect(() => {
+    if (transitioning || !user) return;
+
+    const matchesWaitingEmail =
+      step === 'verify_link' &&
+      user.email?.toLowerCase() === email.trim().toLowerCase();
+
+    if (matchesWaitingEmail || signupCallbackReady) {
+      void finalizeProfileAndNavigate(
+        user.id,
+        user.email,
+        user.user_metadata?.name,
       );
     }
-    navigate(returnTo);
+  }, [
+    email,
+    finalizeProfileAndNavigate,
+    signupCallbackReady,
+    step,
+    transitioning,
+    user,
+  ]);
+
+  async function handleLogout() {
+    if (!supabase) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const { error: signOutError } = await supabase.auth.signOut({
+        scope: 'local',
+      });
+      if (signOutError) throw signOutError;
+    } catch (signOutErr) {
+      setError(getErrorMessage(signOutErr, 'ログアウトに失敗しました。'));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -94,17 +160,14 @@ export default function SignupPage() {
       return;
     }
 
-    if (!humanVerified) {
-      setError('人間確認（スパム防止）を完了してください。');
-      return;
-    }
-
     if (!supabase) {
       setError(
         '.env の Supabase URL と anon key を実際の値に変更してください。',
       );
       return;
     }
+
+    const redirectUrl = getSignupRedirectUrl();
 
     setSubmitting(true);
     setTransitioning(true);
@@ -119,7 +182,7 @@ export default function SignupPage() {
         password,
         options: {
           data: { name: trimmedName },
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: redirectUrl,
         },
       });
       data = result.data;
@@ -138,8 +201,6 @@ export default function SignupPage() {
       setSubmitting(false);
       setTransitioning(false);
       setAuthTransitioning(false);
-      setHumanVerified(false);
-      setHumanResetKey((prev) => prev + 1);
       if (signUpError.message === 'email rate limit exceeded') {
         setError(
           'メール送信回数の上限に達しました。しばらく時間を空けてから再度お試しください。',
@@ -150,32 +211,37 @@ export default function SignupPage() {
       return;
     }
 
+    writePendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY, {
+      name: trimmedName,
+      email: trimmedEmail,
+      returnTo,
+    });
+
     if (data.session) {
       try {
         await supabase.auth.signOut({ scope: 'local' });
-        const { error: otpSendError } = await supabase.auth.signInWithOtp({
+        const { error: linkError } = await supabase.auth.signInWithOtp({
           email: trimmedEmail,
           options: {
             shouldCreateUser: false,
-            emailRedirectTo: `${window.location.origin}/login`,
+            emailRedirectTo: redirectUrl,
           },
         });
-        if (otpSendError) throw otpSendError;
+        if (linkError) throw linkError;
 
-        setOtpVerifyMode('email');
-        setStep('verify');
-        setOtpCode('');
+        setLinkResendMode('email');
+        setStep('verify_link');
         setResendCooldown(60);
         setSuccess(
-          `「${trimmedEmail}」宛てにワンタイム認証コードを送信しました。メールに届いた6桁の認証コードを入力（または認証リンクを開いて）本登録を完了してください。`,
+          'ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。',
         );
-      } catch (otpError) {
-        setOtpVerifyMode('email');
-        setStep('verify');
+      } catch (linkSendError) {
+        setLinkResendMode('email');
+        setStep('verify_link');
         setError(
           getErrorMessage(
-            otpError,
-            'ワンタイム認証コードの送信に失敗しました。再送信ボタンをお試しください。',
+            linkSendError,
+            '確認リンクの送信に失敗しました。再送信ボタンをお試しください。',
           ),
         );
       } finally {
@@ -189,89 +255,15 @@ export default function SignupPage() {
     setSubmitting(false);
     setTransitioning(false);
     setAuthTransitioning(false);
-    setOtpVerifyMode('signup');
-    setStep('verify');
-    setOtpCode('');
+    setLinkResendMode('signup');
+    setStep('verify_link');
     setResendCooldown(60);
     setSuccess(
-      `「${trimmedEmail}」宛てに確認メールを送信しました。メールに記載された6桁の認証コードを入力するか、確認メール内のリンクを開いて本登録を完了してください。`,
+      'ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。',
     );
   }
 
-  async function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError('');
-
-    const token = otpCode.trim();
-    if (!/^\d{6}$/.test(token)) {
-      setError('メールに届いた6桁の認証コード（半角数字）を入力してください。');
-      return;
-    }
-
-    if (!supabase) {
-      setError('Supabase環境変数が未設定です。');
-      return;
-    }
-
-    setSubmitting(true);
-
-    try {
-      const { data, error: verifyError } = await supabase.auth.verifyOtp({
-        email: email.trim(),
-        token,
-        type: otpVerifyMode,
-      });
-      if (verifyError) throw verifyError;
-
-      const verifiedUserId = data.user?.id || data.session?.user?.id;
-      if (!verifiedUserId) {
-        throw new Error('認証セッションを確認できませんでした。');
-      }
-
-      await finalizeProfileAndNavigate(verifiedUserId);
-    } catch (verifyErr) {
-      setError(
-        getErrorMessage(
-          verifyErr,
-          '認証コードが正しくないか、有効期限が切れています。',
-        ),
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleCheckLinkConfirmed() {
-    if (!supabase) return;
-    setError('');
-    setSubmitting(true);
-
-    try {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (signInError) {
-        throw new Error(
-          'まだメール認証が完了していません。メール内の確認リンクを開くか、6桁の認証コードを入力してください。',
-        );
-      }
-      if (data.user) {
-        await finalizeProfileAndNavigate(data.user.id);
-      }
-    } catch (checkErr) {
-      setError(
-        getErrorMessage(
-          checkErr,
-          'メール認証の確認に失敗しました。',
-        ),
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleResendOtp() {
+  async function handleResendLink() {
     if (!supabase || resendCooldown > 0) return;
     setError('');
     setSuccess('');
@@ -279,25 +271,40 @@ export default function SignupPage() {
 
     try {
       const trimmedEmail = email.trim();
+      const redirectUrl = getSignupRedirectUrl();
+      writePendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY, {
+        name: name.trim(),
+        email: trimmedEmail,
+        returnTo,
+      });
+
       const { error: resendError } =
-        otpVerifyMode === 'signup'
+        linkResendMode === 'signup'
           ? await supabase.auth.resend({
               type: 'signup',
               email: trimmedEmail,
+              options: {
+                emailRedirectTo: redirectUrl,
+              },
             })
           : await supabase.auth.signInWithOtp({
               email: trimmedEmail,
-              options: { shouldCreateUser: false },
+              options: {
+                shouldCreateUser: false,
+                emailRedirectTo: redirectUrl,
+              },
             });
 
       if (resendError) throw resendError;
       setResendCooldown(60);
-      setSuccess(`「${trimmedEmail}」宛てに認証メールを再送信しました。`);
+      setSuccess(
+        'ご登録のメールアドレスに確認リンクを再送信しました。メール内のリンクをクリックして手続きを完了してください。',
+      );
     } catch (resendErr) {
       setError(
         getErrorMessage(
           resendErr,
-          '認証メールの再送信に失敗しました。しばらく待ってからお試しください。',
+          '確認メールの再送信に失敗しました。しばらく待ってからお試しください。',
         ),
       );
     } finally {
@@ -305,21 +312,43 @@ export default function SignupPage() {
     }
   }
 
+  if (user && step !== 'verify_link' && !transitioning && !signupCallbackReady) {
+    const accountName =
+      profile?.name || user.user_metadata?.name || user.email || 'ユーザー';
+    return (
+      <section className="form-panel">
+        <h1>新規登録</h1>
+        {error && <p className="error">{error}</p>}
+        <p>
+          現在アカウント「{accountName}」でログイン中です。別アカウントで新規登録する場合はログアウトしてください。
+        </p>
+        <div className="actions">
+          <button type="button" onClick={handleLogout} disabled={submitting}>
+            {submitting ? 'ログアウト中...' : 'ログアウト'}
+          </button>
+          <button type="button" onClick={() => navigate('/')}>
+            サイトへ戻る
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="form-panel">
       <div className="heading-with-help page-title-with-help">
-        <h1>{step === 'form' ? '新規登録' : 'メール認証（本登録）'}</h1>
+        <h1>{step === 'form' ? '新規登録' : 'メール確認リンクの送信完了'}</h1>
         <HelpTip
           title={step === 'form' ? '新規登録' : 'メール認証（本登録）'}
           description={
             step === 'form'
-              ? 'ドライブマッピングの新しいアカウントを作成する画面です。スパム防止のため、人間確認とメール認証完了後に登録が完了します。'
-              : '入力したメールアドレスが実在する本人であることを確認するステップです。'
+              ? 'ドライブマッピングの新しいアカウントを作成する画面です。登録メール内の確認リンクをクリックすると本登録が完了します。'
+              : '送信されたメール内の確認リンクをクリックすると、自動的に本登録が完了してページへ移動します。'
           }
           usage={
             step === 'form'
-              ? 'ユーザー名・メールアドレス・パスワード（確認用を含め2回）を入力し、人間確認を完了してから送信してください。'
-              : '届いたメールの6桁の認証コードを入力して「本登録を完了する」を押すか、メール内の確認リンクを開いた後に下のボタンを押してください。'
+              ? 'ユーザー名・メールアドレス・パスワード（確認用を含め2回）を入力して「登録する」を押してください。'
+              : 'メールに届いた確認リンクをクリックしてください。届かない場合は再送信ボタンをお試しください。'
           }
         />
       </div>
@@ -359,7 +388,7 @@ export default function SignupPage() {
               <label htmlFor="signup-email">メールアドレス</label>
               <HelpTip
                 title="メールアドレス"
-                description="ログイン認証および二段階認証・確認コードの送信先として使用します。"
+                description="ログイン認証および本人確認リンクの送信先として使用します。"
               />
             </div>
             <input
@@ -418,84 +447,40 @@ export default function SignupPage() {
             )}
           </div>
 
-          <div className="form-field">
-            <HumanVerification
-              verified={humanVerified}
-              onVerifiedChange={setHumanVerified}
-              resetKey={humanResetKey}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting || passwordMismatch || !humanVerified}
-          >
-            {submitting ? '認証メール送信中...' : '確認コードを送信して登録へ進む'}
+          <button type="submit" disabled={submitting || passwordMismatch}>
+            {submitting ? '確認リンク送信中...' : '登録する'}
           </button>
         </form>
       ) : (
-        <form onSubmit={handleVerifyOtp} className="otp-verify-form">
+        <div className="otp-verify-form">
           <div className="otp-target-banner">
             送信先メールアドレス：<strong>{email.trim()}</strong>
           </div>
 
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="signup-otp-code">認証コード（6桁）</label>
-              <HelpTip
-                title="6桁のワンタイム認証コード"
-                description="登録したメールアドレスに届いた6桁の数字コードを入力して本人確認を完了します。"
-              />
-            </div>
-            <input
-              id="signup-otp-code"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={otpCode}
-              onChange={(event) =>
-                setOtpCode(event.target.value.replace(/[^\d]/g, '').slice(0, 6))
-              }
-              placeholder="123456"
-              className="otp-code-input"
-            />
-          </div>
+          <p className="meta">
+            メール内の確認リンクをクリックすると、自動的に本登録が完了してページが切り替わります。
+          </p>
 
           <div className="otp-actions-stack">
-            <button type="submit" disabled={submitting || otpCode.length !== 6}>
-              {submitting ? '認証中...' : '認証コードを検証して登録完了'}
-            </button>
-
-            <button
-              type="button"
-              className="button secondary"
-              onClick={handleCheckLinkConfirmed}
-              disabled={submitting}
-            >
-              確認メール内のリンクを開いた後に続行
-            </button>
-
             <div className="otp-secondary-row">
               <button
                 type="button"
                 className="otp-text-btn"
-                onClick={handleResendOtp}
+                onClick={handleResendLink}
                 disabled={submitting || resendCooldown > 0}
               >
                 {resendCooldown > 0
                   ? `再送信まであと ${resendCooldown} 秒`
-                  : '認証メールを再送信する'}
+                  : '確認メールを再送信する'}
               </button>
               <button
                 type="button"
                 className="otp-text-btn"
                 onClick={() => {
+                  clearPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
                   setStep('form');
                   setError('');
                   setSuccess('');
-                  setHumanVerified(false);
-                  setHumanResetKey((prev) => prev + 1);
                 }}
                 disabled={submitting}
               >
@@ -503,7 +488,7 @@ export default function SignupPage() {
               </button>
             </div>
           </div>
-        </form>
+        </div>
       )}
 
       <p>

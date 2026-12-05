@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import HumanVerification from './HumanVerification';
 import { supabase } from '../lib/supabase';
 import { getErrorMessage } from '../utils/errors';
 
@@ -18,8 +17,6 @@ export default function PasswordResetModal({
   onClose,
 }: PasswordResetModalProps) {
   const [email, setEmail] = useState(initialEmail);
-  const [humanVerified, setHumanVerified] = useState(false);
-  const [resetKey, setResetKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
@@ -27,8 +24,6 @@ export default function PasswordResetModal({
   useEffect(() => {
     if (!open) return;
     setEmail(initialEmail);
-    setHumanVerified(false);
-    setResetKey((prev) => prev + 1);
     setError('');
     setSent(false);
     setSubmitting(false);
@@ -56,11 +51,6 @@ export default function PasswordResetModal({
     const trimmedEmail = email.trim();
     if (!EMAIL_PATTERN.test(trimmedEmail)) {
       setError('有効なメールアドレス形式で入力してください。');
-      return;
-    }
-
-    if (!humanVerified) {
-      setError('送信前に人間確認（スパム防止）を完了してください。');
       return;
     }
 
@@ -93,8 +83,6 @@ export default function PasswordResetModal({
       } else {
         setError(rawMessage);
       }
-      setHumanVerified(false);
-      setResetKey((prev) => prev + 1);
     } finally {
       setSubmitting(false);
     }
@@ -132,10 +120,10 @@ export default function PasswordResetModal({
         {sent ? (
           <div className="auth-security-modal-body">
             <p className="success" role="status">
-              「{email.trim()}」宛てにパスワード再設定メールを送信しました。
+              ご登録のメールアドレスに確認リンクを送信しました。メール内のリンクをクリックして手続きを完了してください。
             </p>
             <p className="meta auth-security-modal-note">
-              メール内の再設定リンクを開くと、このサイト上で新しいパスワードの設定画面が表示されます。
+              送信先：{email.trim()}（リンクを開くと新しいパスワードの設定画面が表示されます）
             </p>
             <div className="confirm-modal-actions">
               <button
@@ -150,7 +138,7 @@ export default function PasswordResetModal({
         ) : (
           <form onSubmit={handleSubmit} className="auth-security-modal-body">
             <p className="meta auth-security-modal-note">
-              登録済みのメールアドレスを入力すると、パスワード再設定用のリンクを送信します。
+              登録済みのメールアドレスを入力すると、パスワード再設定用の確認リンクを送信します。
             </p>
             {error && (
               <p className="error" role="alert">
@@ -170,20 +158,13 @@ export default function PasswordResetModal({
               />
             </div>
 
-            <HumanVerification
-              compact
-              verified={humanVerified}
-              onVerifiedChange={setHumanVerified}
-              resetKey={resetKey}
-            />
-
             <div className="confirm-modal-actions">
               <button
                 type="submit"
                 className="confirm-modal-btn auth-security-submit-btn"
-                disabled={submitting || !humanVerified}
+                disabled={submitting}
               >
-                {submitting ? '送信中...' : '再設定メールを送信'}
+                {submitting ? '送信中...' : '確認リンクを送信'}
               </button>
               <button
                 type="button"
