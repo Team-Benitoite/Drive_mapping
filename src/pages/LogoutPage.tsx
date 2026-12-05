@@ -5,7 +5,7 @@ import { navigate } from '../utils/navigation';
 export default function LogoutPage() {
   useEffect(() => {
     async function logout() {
-      if (supabase) await supabase.auth.signOut();
+      if (supabase) await supabase.auth.signOut({ scope: 'local' });
       navigate('/');
     }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import BackgroundStamps from './BackgroundStamps';
+import PasswordRecoveryModal from './PasswordRecoveryModal';
 import ProfileAvatar from './ProfileAvatar';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -93,7 +94,9 @@ export default function Layout({
     setLogoutError('');
 
     try {
-      const { error: signOutError } = await supabase.auth.signOut();
+      const { error: signOutError } = await supabase.auth.signOut({
+        scope: 'local',
+      });
       if (signOutError) throw signOutError;
       setLogoutConfirmOpen(false);
       navigate('/');
@@ -359,6 +362,9 @@ export default function Layout({
                 <h2 id="logout-confirm-title" className="confirm-modal-title">
                   ログアウトしますか？
                 </h2>
+                <p className="meta confirm-modal-subnote">
+                  現在ご利用中のこの端末のみログアウトします（他の端末のログイン状態は維持されます）。
+                </p>
                 {logoutError && (
                   <p className="error confirm-modal-error" role="alert">
                     {logoutError}
@@ -387,6 +393,7 @@ export default function Layout({
           )}
         </main>
       )}
+      <PasswordRecoveryModal />
     </div>
   );
 }

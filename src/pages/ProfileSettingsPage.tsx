@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import AuthGuard from '../components/AuthGuard';
 import HelpTip from '../components/HelpTip';
+import HumanVerification from '../components/HumanVerification';
+import PasswordResetModal from '../components/PasswordResetModal';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { useAuth } from '../contexts/AuthContext';
 import { profileIconBucket, supabase } from '../lib/supabase';
@@ -28,7 +30,17 @@ export default function ProfileSettingsPage() {
   const [bio, setBio] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [passwordHumanVerified, setPasswordHumanVerified] = useState(false);
+  const [passwordHumanResetKey, setPasswordHumanResetKey] = useState(0);
+  const [passwordStep, setPasswordStep] = useState<'form' | 'otp'>('form');
+  const [passwordOtpCode, setPasswordOtpCode] = useState('');
+  const [passwordResendCooldown, setPasswordResendCooldown] = useState(0);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+
   const [newEmail, setNewEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -36,6 +48,17 @@ export default function ProfileSettingsPage() {
   const [savingEmail, setSavingEmail] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  const passwordMismatch =
+    passwordConfirm.length > 0 && password !== passwordConfirm;
+
+  useEffect(() => {
+    if (passwordResendCooldown <= 0) return undefined;
+    const timer = window.setTimeout(() => {
+      setPasswordResendCooldown((prev) => Math.max(prev - 1, 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [passwordResendCooldown]);
 
   useEffect(() => {
     if (!avatarFile) {
@@ -143,30 +166,150 @@ export default function ProfileSettingsPage() {
     }
   }
 
-  async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handlePasswordFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user) {
-      setError('Supabase環境変数が未設定です。');
+    setError('');
+    setMessage('');
+
+    if (!supabase || !user || !user.email) {
+      setError('メールアドレスが登録されたログイン状態でのみパスワードを変更できます。');
       return;
     }
+
+    if (!currentPassword) {
+      setError('現在のパスワードを入力してください。');
+      return;
+    }
+
     if (password.length < 6) {
-      setError('パスワードは6文字以上で入力してください。');
+      setError('新しいパスワードは6文字以上で入力してください。');
+      return;
+    }
+
+    if (password !== passwordConfirm) {
+      setError('新しいパスワードが一致しません。');
+      return;
+    }
+
+    if (!passwordHumanVerified) {
+      setError('変更前に人間確認（スパム防止）を完了してください。');
       return;
     }
 
     setSavingPassword(true);
+
+    try {
+      const { error: reauthError } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: currentPassword,
+      });
+
+      if (reauthError) {
+        setError('現在のパスワードが正しくありません。');
+        setPasswordHumanVerified(false);
+        setPasswordHumanResetKey((prev) => prev + 1);
+        return;
+      }
+
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: { shouldCreateUser: false },
+      });
+
+      if (otpError) throw otpError;
+
+      setPasswordStep('otp');
+      setPasswordOtpCode('');
+      setPasswordResendCooldown(60);
+      setMessage(
+        `本人確認のため、「${user.email}」宛てにワンタイム認証コードを送信しました。届いた6桁コードを入力してパスワード変更を完了してください。`,
+      );
+    } catch (submitError) {
+      setError(
+        getErrorMessage(
+          submitError,
+          '本人確認または認証コード送信に失敗しました。',
+        ),
+      );
+    } finally {
+      setSavingPassword(false);
+    }
+  }
+
+  async function handlePasswordOtpSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError('');
     setMessage('');
 
+    if (!supabase || !user || !user.email) {
+      setError('Supabase環境変数が未設定です。');
+      return;
+    }
+
+    const token = passwordOtpCode.trim();
+    if (!/^\d{6}$/.test(token)) {
+      setError('メールに届いた6桁の認証コード（半角数字）を入力してください。');
+      return;
+    }
+
+    if (password !== passwordConfirm || password.length < 6) {
+      setError('新しいパスワードの確認入力が一致していません。最初からやり直してください。');
+      return;
+    }
+
+    setSavingPassword(true);
+
     try {
+      const { error: verifyError } = await supabase.auth.verifyOtp({
+        email: user.email,
+        token,
+        type: 'email',
+      });
+      if (verifyError) throw verifyError;
+
       const { error: updateError } = await supabase.auth.updateUser({
         password,
       });
       if (updateError) throw updateError;
+
+      setCurrentPassword('');
       setPassword('');
+      setPasswordConfirm('');
+      setPasswordOtpCode('');
+      setPasswordStep('form');
+      setPasswordHumanVerified(false);
+      setPasswordHumanResetKey((prev) => prev + 1);
       setMessage('パスワードを変更しました。');
     } catch (submitError) {
-      setError(getErrorMessage(submitError, 'パスワード変更に失敗しました。'));
+      setError(
+        getErrorMessage(
+          submitError,
+          '認証コードの確認またはパスワード変更に失敗しました。',
+        ),
+      );
+    } finally {
+      setSavingPassword(false);
+    }
+  }
+
+  async function handleResendPasswordOtp() {
+    if (!supabase || !user?.email || passwordResendCooldown > 0) return;
+    setError('');
+    setMessage('');
+    setSavingPassword(true);
+
+    try {
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: user.email,
+        options: { shouldCreateUser: false },
+      });
+      if (otpError) throw otpError;
+      setPasswordResendCooldown(60);
+      setMessage(`「${user.email}」宛てに認証コードを再送信しました。`);
+    } catch (resendError) {
+      setError(
+        getErrorMessage(resendError, '認証コードの再送信に失敗しました。'),
+      );
     } finally {
       setSavingPassword(false);
     }
@@ -373,38 +516,190 @@ export default function ProfileSettingsPage() {
                 <h2>パスワード変更</h2>
                 <HelpTip
                   title="パスワード変更"
-                  description="ログイン時に使用するパスワードを新しく設定し直します。"
-                  usage="6文字以上の新しいパスワードを入力し、「変更する」を押してください。"
+                  description="現在のパスワード確認・人間確認・メールワンタイム認証コードを経て、安全に新しいパスワードへ更新します。"
+                  usage="現在のパスワードと新しいパスワード（確認用を含め2回）を入力し、人間確認後に送信された6桁コードで変更を完了してください。"
                 />
               </div>
-              <form onSubmit={handlePasswordSubmit}>
-                <div className="form-field">
-                  <div className="form-field-label-row">
-                    <label htmlFor="profile-password-input">新しいパスワード</label>
-                    <HelpTip
-                      title="新しいパスワード"
-                      description="6文字以上の半角英数字・記号で設定してください。"
+
+              {passwordStep === 'form' ? (
+                <form onSubmit={handlePasswordFormSubmit}>
+                  <div className="form-field">
+                    <div className="form-field-label-row">
+                      <label htmlFor="profile-current-password-input">
+                        現在のパスワード（前回のパスワード）
+                      </label>
+                      <HelpTip
+                        title="現在のパスワード"
+                        description="本人確認のため、現在使用中のパスワードを入力してください。"
+                      />
+                    </div>
+                    <input
+                      id="profile-current-password-input"
+                      type="password"
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(event) => setCurrentPassword(event.target.value)}
+                      placeholder="現在のパスワードを入力"
+                      required
+                    />
+                    <div className="auth-forgot-row">
+                      <button
+                        type="button"
+                        className="auth-forgot-link-btn"
+                        onClick={() => setResetModalOpen(true)}
+                      >
+                        パスワードを忘れた場合
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="form-field">
+                    <div className="form-field-label-row">
+                      <label htmlFor="profile-password-input">新しいパスワード</label>
+                      <HelpTip
+                        title="新しいパスワード"
+                        description="6文字以上の半角英数字・記号で設定してください。"
+                      />
+                    </div>
+                    <input
+                      id="profile-password-input"
+                      type="password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="6文字以上で入力"
+                      required
                     />
                   </div>
-                  <input
-                    id="profile-password-input"
-                    type="password"
-                    minLength={6}
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="6文字以上で入力"
-                    required
-                  />
-                </div>
-                <div className="profile-form-actions">
-                  <button type="submit" disabled={savingPassword}>
-                    {savingPassword ? '変更中...' : '変更する'}
-                  </button>
-                </div>
-              </form>
+
+                  <div className="form-field">
+                    <div className="form-field-label-row">
+                      <label htmlFor="profile-password-confirm-input">
+                        新しいパスワード（確認用）
+                      </label>
+                      <HelpTip
+                        title="新しいパスワード（確認用）"
+                        description="入力ミスを防ぐため、上で入力した新しいパスワードをもう一度入力してください。"
+                      />
+                    </div>
+                    <input
+                      id="profile-password-confirm-input"
+                      type="password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={passwordConfirm}
+                      onChange={(event) => setPasswordConfirm(event.target.value)}
+                      placeholder="確認のためもう一度入力"
+                      aria-invalid={passwordMismatch}
+                      required
+                    />
+                    {passwordMismatch && (
+                      <p className="field-inline-error" role="alert">
+                        新しいパスワードが一致しません
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="form-field">
+                    <HumanVerification
+                      compact
+                      verified={passwordHumanVerified}
+                      onVerifiedChange={setPasswordHumanVerified}
+                      resetKey={passwordHumanResetKey}
+                    />
+                  </div>
+
+                  <div className="profile-form-actions">
+                    <button
+                      type="submit"
+                      disabled={
+                        savingPassword || passwordMismatch || !passwordHumanVerified
+                      }
+                    >
+                      {savingPassword ? '認証確認中...' : '認証コードを送信して変更する'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handlePasswordOtpSubmit} className="otp-verify-form">
+                  <div className="otp-target-banner">
+                    認証コード送信先：<strong>{user?.email || '未登録'}</strong>
+                  </div>
+
+                  <div className="form-field">
+                    <div className="form-field-label-row">
+                      <label htmlFor="profile-password-otp-input">
+                        ワンタイム認証コード（6桁）
+                      </label>
+                      <HelpTip
+                        title="ワンタイム認証コード"
+                        description="登録メールアドレスへ送信された6桁の数字コードを入力してパスワード更新を確定します。"
+                      />
+                    </div>
+                    <input
+                      id="profile-password-otp-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={passwordOtpCode}
+                      onChange={(event) =>
+                        setPasswordOtpCode(
+                          event.target.value.replace(/[^\d]/g, '').slice(0, 6),
+                        )
+                      }
+                      placeholder="123456"
+                      className="otp-code-input"
+                      required
+                    />
+                  </div>
+
+                  <div className="otp-actions-stack">
+                    <button
+                      type="submit"
+                      disabled={savingPassword || passwordOtpCode.length !== 6}
+                    >
+                      {savingPassword ? '更新中...' : '認証コードを検証して変更完了'}
+                    </button>
+                    <div className="otp-secondary-row">
+                      <button
+                        type="button"
+                        className="otp-text-btn"
+                        onClick={handleResendPasswordOtp}
+                        disabled={savingPassword || passwordResendCooldown > 0}
+                      >
+                        {passwordResendCooldown > 0
+                          ? `再送信まであと ${passwordResendCooldown} 秒`
+                          : '認証コードを再送信する'}
+                      </button>
+                      <button
+                        type="button"
+                        className="otp-text-btn"
+                        onClick={() => {
+                          setPasswordStep('form');
+                          setPasswordOtpCode('');
+                          setError('');
+                          setMessage('');
+                          setPasswordHumanVerified(false);
+                          setPasswordHumanResetKey((prev) => prev + 1);
+                        }}
+                        disabled={savingPassword}
+                      >
+                        入力画面に戻る
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
             </section>
           </div>
+
+          <PasswordResetModal
+            open={resetModalOpen}
+            initialEmail={user?.email || ''}
+            onClose={() => setResetModalOpen(false)}
+          />
         </section>
       )}
     </AuthGuard>

@@ -1,8 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -20,6 +22,9 @@ export interface AuthContextValue {
   profile: ProfileSummary | null;
   setProfile: Dispatch<SetStateAction<ProfileSummary | null>>;
   user: User | null;
+  isPasswordRecovery: boolean;
+  clearPasswordRecovery: () => void;
+  setAuthTransitioning: (active: boolean) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -37,11 +42,37 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number): Promise<T> {
   ]);
 }
 
+function hasRecoveryParamInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const searchParams = new URLSearchParams(window.location.search);
+    return (
+      hashParams.get('type') === 'recovery' ||
+      searchParams.get('type') === 'recovery'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<ProfileSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState('');
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(() =>
+    hasRecoveryParamInUrl(),
+  );
+  const authTransitioningRef = useRef(false);
+
+  const setAuthTransitioning = useCallback((active: boolean) => {
+    authTransitioningRef.current = active;
+  }, []);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setIsPasswordRecovery(false);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,7 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_TIMEOUT_MS,
         );
 
-        if (!cancelled) {
+        if (!cancelled && !authTransitioningRef.current) {
           setUser(data.user || null);
           setAuthError('');
         }
@@ -83,7 +114,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (!supabase) return undefined;
 
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      } else if (event === 'SIGNED_OUT') {
+        setIsPasswordRecovery(false);
+      }
+
+      if (authTransitioningRef.current) {
+        return;
+      }
+
       setUser(session?.user || null);
     });
 
@@ -102,12 +143,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { data } = await withTimeout(
-        supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
-        AUTH_TIMEOUT_MS,
-      );
+      try {
+        const { data } = await withTimeout(
+          supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+          AUTH_TIMEOUT_MS,
+        );
 
-      if (!cancelled) setProfile(data || null);
+        if (!cancelled) setProfile(data || null);
+      } catch {
+        if (!cancelled) setProfile(null);
+      }
     }
 
     loadProfile();
@@ -125,8 +170,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       setProfile,
       user,
+      isPasswordRecovery,
+      clearPasswordRecovery,
+      setAuthTransitioning,
     }),
-    [authError, loading, profile, user],
+    [
+      authError,
+      clearPasswordRecovery,
+      isPasswordRecovery,
+      loading,
+      profile,
+      setAuthTransitioning,
+      user,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
