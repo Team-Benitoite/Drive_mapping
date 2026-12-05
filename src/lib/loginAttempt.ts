@@ -11,6 +11,8 @@ export interface LoginAttempt {
   expiresAt: number;
   sentAt: number;
   confirmKey?: string;
+  kind?: 'signup';
+  signupChallenge?: string;
 }
 
 export function clearLoginAttempt(attempt: LoginAttempt) {

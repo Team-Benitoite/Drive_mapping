@@ -20,6 +20,10 @@ async function relayCode(key: string, authCode: string) {
 
 async function confirm() {
   retry.hidden = true;
+  if (params.get('legacy') === 'signup') {
+    result.textContent = '登録を始めた端末でログイン画面を開き、登録したメールアドレスとパスワードでログインしてください。';
+    return;
+  }
   if (params.get('legacy') === '1') {
     result.textContent = '旧版のログイン画面から送信されたメールです。ログインを始めた端末で画面を再読み込みし、もう一度ログインして、新しく届いたメールを開いてください。';
     return;
@@ -35,9 +39,10 @@ async function confirm() {
           location.replace('/login?' + new URLSearchParams({ returnTo: attempt.returnTo }));
           return;
         }
-        result.textContent = 'メールを確認しました。ログインを始めた端末のタブに戻ってください。この画面は閉じてかまいません。';
+        result.textContent = 'メールを確認しました。手続きを始めた端末のタブに戻ってください。この画面は閉じてかまいません。';
         return;
       }
+      if (!error) retry.hidden = false;
     } catch {
       result.textContent = '確認結果を送信できませんでした。接続を確認してもう一度お試しください。';
       retry.hidden = false;

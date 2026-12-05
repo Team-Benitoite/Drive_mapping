@@ -1,28 +1,16 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  clearPendingAuthMarker,
-  COMPLETED_PASSWORD_SIGNAL_KEY,
-  PENDING_DELETE_STORAGE_KEY,
-  PENDING_PASSWORD_STORAGE_KEY,
-  VERIFIED_DELETE_SIGNAL_KEY,
-  VERIFIED_PASSWORD_SIGNAL_KEY,
-} from '../contexts/AuthContext';
-import { profileIconBucket, storageBucket, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { getErrorMessage } from '../utils/errors';
 
 export interface AccountDeleteModalProps {
   open: boolean;
-  userId: string;
-  avatarPath: string | null;
   onClose: () => void;
   onDeleted: () => void;
 }
 
 export default function AccountDeleteModal({
   open,
-  userId,
-  avatarPath,
   onClose,
   onDeleted,
 }: AccountDeleteModalProps) {
@@ -53,26 +41,18 @@ export default function AccountDeleteModal({
   async function cleanupUserStorageFiles() {
     if (!supabase) return;
 
-    try {
-      const { data: userRoutes } = await supabase
-        .from('routes')
-        .select('id, route_photos(storage_path, thumb_path)')
-        .eq('user_id', userId);
-
-      const photoPaths = (userRoutes || [])
-        .flatMap((route) => route.route_photos || [])
-        .flatMap((photo) => [photo.storage_path, photo.thumb_path])
-        .filter((path): path is string => Boolean(path));
-
-      if (photoPaths.length > 0) {
-        await supabase.storage.from(storageBucket).remove(photoPaths);
+    // Include old avatars and files from interrupted uploads, even if no post references them.
+    for (;;) {
+      const { data: files, error } = await supabase.rpc('list_my_account_files');
+      if (error) throw error;
+      if (!files) throw new Error('写真の一覧を取得できませんでした。');
+      if (!files.length) return;
+      for (const bucket of new Set(files.map(file => file.bucket_id))) {
+        const paths = files.filter(file => file.bucket_id === bucket).map(file => file.name);
+        const { data, error: removeError } = await supabase.storage.from(bucket).remove(paths);
+        if (removeError) throw removeError;
+        if (!data?.length) throw new Error('写真を削除できませんでした。もう一度お試しください。');
       }
-
-      if (avatarPath) {
-        await supabase.storage.from(profileIconBucket).remove([avatarPath]);
-      }
-    } catch {
-      // ストレージ削除失敗時でもRPCによるアカウント本体削除を継続する
     }
   }
 
@@ -86,24 +66,29 @@ export default function AccountDeleteModal({
 
       const { error: rpcError } = await supabase.rpc('delete_user');
       if (rpcError) throw rpcError;
-
-      clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
-      clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
-      clearPendingAuthMarker(VERIFIED_DELETE_SIGNAL_KEY);
-      clearPendingAuthMarker(VERIFIED_PASSWORD_SIGNAL_KEY);
-      clearPendingAuthMarker(COMPLETED_PASSWORD_SIGNAL_KEY);
-
-      await supabase.auth.signOut({ scope: 'local' });
-      onDeleted();
     } catch (deleteErr) {
       setError(
         getErrorMessage(
           deleteErr,
-          'アカウントの削除に失敗しました。Supabaseの delete_user RPC 関数設定を確認してください。',
+          'アカウントを削除できませんでした。もう一度お試しください。',
         ),
       );
       setBusy(false);
+      return;
     }
+
+    // The database has already removed the account. If the logout endpoint is
+    // unreachable, discard the persisted session and restart the app signed out.
+    try {
+      const { error: logoutError } = await supabase.auth.signOut({ scope: 'local' });
+      if (logoutError) throw logoutError;
+    } catch {
+      const project = new URL(import.meta.env.VITE_SUPABASE_URL!).hostname.split('.')[0];
+      localStorage.removeItem('sb-' + project + '-auth-token');
+      window.location.replace('/');
+      return;
+    }
+    onDeleted();
   }
 
   return createPortal(
@@ -125,7 +110,7 @@ export default function AccountDeleteModal({
             id="account-delete-modal-title"
             className="auth-security-modal-title account-delete-modal-title"
           >
-            アカウント削除の最終確認
+            アカウントを削除してもよいですか？
           </h2>
           <button
             type="button"
@@ -156,7 +141,7 @@ export default function AccountDeleteModal({
               onClick={handleFinalDelete}
               disabled={busy}
             >
-              {busy ? '削除処理を実行中...' : 'アカウントを完全に削除する'}
+              {busy ? '削除処理を実行中...' : '削除する'}
             </button>
             <button
               type="button"

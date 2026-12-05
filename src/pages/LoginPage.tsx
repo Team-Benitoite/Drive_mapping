@@ -4,8 +4,9 @@ import PasswordResetModal from '../components/PasswordResetModal';
 import { useAuth } from '../contexts/AuthContext';
 import { beginLogin, endLogin, finishLogin, sendLoginEmail } from '../lib/loginHandoff';
 import {
-  clearLoginAttempt, expiredLoginMessage, readLoginAttempt, type LoginAttempt,
+  clearLoginAttempt, expiredLoginMessage, readLoginAttempt, saveLoginAttempt, type LoginAttempt,
 } from '../lib/loginAttempt';
+import { resendSignupEmail } from '../lib/signupHandoff';
 import { supabase } from '../lib/supabase';
 import {
   getAuthHref,
@@ -79,7 +80,16 @@ export default function LoginPage() {
             navigate(waiting.returnTo);
           }
         } catch {
-          if (!stopped) setError('ログインを完了できませんでした。確認リンクを再送信してください。');
+          if (!stopped) {
+            // The account email was confirmed before Supabase issued this code.
+            // A subsequent resend now uses a fresh sign-in link and PKCE verifier.
+            if (waiting.signupChallenge) {
+              const confirmed = { ...waiting, signupChallenge: undefined };
+              saveLoginAttempt(confirmed);
+              setAttempt(confirmed);
+            }
+            setError('ログインを完了できませんでした。確認リンクを再送信してください。');
+          }
         } finally {
           if (!stopped) setFinishing(false);
         }
@@ -149,7 +159,7 @@ export default function LoginPage() {
   }
 
   async function deliverEmail(waiting: LoginAttempt) {
-    const sent = await sendLoginEmail(waiting);
+    const sent = waiting.signupChallenge ? await resendSignupEmail(waiting) : await sendLoginEmail(waiting);
     setAttempt(sent);
     setResendCooldown(60);
     setSuccess('ご登録のメールアドレスに確認リンクを送信しました。');
@@ -196,7 +206,7 @@ export default function LoginPage() {
     <section className="form-panel">
       <div className="heading-with-help page-title-with-help">
         <h1>
-          {step === 'credentials' ? 'ログイン' : 'メール認証待ち'}
+          {step === 'credentials' ? 'ログイン' : attempt?.kind === 'signup' ? '新規登録のメール認証待ち' : 'メール認証待ち'}
         </h1>
         <HelpTip
           title={step === 'credentials' ? 'ログイン' : '確認リンク認証'}
@@ -282,7 +292,7 @@ export default function LoginPage() {
           </div>
 
           <p className="meta">
-            このタブを開いたまま、メール内の確認リンクを開いてください。スマホでメールを確認した場合も、このタブでログインが完了します。
+            このタブを開いたまま、メール内の確認リンクを開いてください。スマホでメールを確認した場合も、このタブで{attempt?.kind === 'signup' ? '新規登録' : 'ログイン'}が完了します。
           </p>
 
           <div className="otp-actions-stack">

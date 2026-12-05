@@ -10,153 +10,15 @@ import {
   type ReactNode,
   type SetStateAction,
 } from 'react';
-import type { AuthChangeEvent, User } from '@supabase/supabase-js';
+import type { User } from '@supabase/supabase-js';
 import { hasSupabaseEnv, supabase } from '../lib/supabase';
 import type { ProfileSummary } from '../types/models';
 import { getErrorMessage } from '../utils/errors';
 
-export type AuthCallbackAction =
-  | 'signup'
-  | 'password_change'
-  | 'delete_account'
-  | 'email_change'
-  | null;
-
-export const PENDING_DELETE_STORAGE_KEY = 'dm_pending_delete_account';
-export const PENDING_PASSWORD_STORAGE_KEY = 'dm_pending_password_change';
-export const PENDING_SIGNUP_STORAGE_KEY = 'dm_pending_signup';
-export const VERIFIED_DELETE_SIGNAL_KEY = 'dm_delete_link_verified_at';
-export const VERIFIED_PASSWORD_SIGNAL_KEY = 'dm_password_link_verified_at';
-export const COMPLETED_PASSWORD_SIGNAL_KEY = 'dm_password_change_done_at';
-
-const PENDING_TTL_MS = 30 * 60 * 1000;
-
-interface InitialUrlAuthSnapshot {
-  pathname: string;
-  authAction: AuthCallbackAction;
-  hasRecovery: boolean;
-  hasAuthTokens: boolean;
-  tokenType: string | null;
-  returnTo: string | null;
-}
-
-function parseAuthCallbackAction(raw: string | null): AuthCallbackAction {
-  if (
-    raw === 'signup' ||
-    raw === 'password_change' ||
-    raw === 'delete_account' ||
-    raw === 'email_change'
-  ) {
-    return raw;
-  }
-  return null;
-}
-
-function captureInitialUrlAuthSnapshot(): InitialUrlAuthSnapshot {
-  if (typeof window === 'undefined') {
-    return {
-      pathname: '/',
-      authAction: null,
-      hasRecovery: false,
-      hasAuthTokens: false,
-      tokenType: null,
-      returnTo: null,
-    };
-  }
-
-  try {
-    const hashParams = new URLSearchParams(
-      window.location.hash.replace(/^#/, ''),
-    );
-    const searchParams = new URLSearchParams(window.location.search);
-    const authAction = parseAuthCallbackAction(
-      searchParams.get('auth_action'),
-    );
-    const hashType = hashParams.get('type');
-    const searchType = searchParams.get('type');
-    const tokenType = hashType || searchType;
-    const hasRecovery = tokenType === 'recovery';
-    const hasAuthTokens = Boolean(
-      hashParams.get('access_token') ||
-        hashParams.get('refresh_token') ||
-        searchParams.get('code') ||
-        searchParams.get('token_hash') ||
-        tokenType,
-    );
-
-    return {
-      pathname: window.location.pathname,
-      authAction,
-      hasRecovery,
-      hasAuthTokens,
-      tokenType,
-      returnTo: searchParams.get('returnTo'),
-    };
-  } catch {
-    return {
-      pathname: '/',
-      authAction: null,
-      hasRecovery: false,
-      hasAuthTokens: false,
-      tokenType: null,
-      returnTo: null,
-    };
-  }
-}
-
-const INITIAL_URL_AUTH = captureInitialUrlAuthSnapshot();
-
-export function readPendingAuthMarker(
-  key: string,
-  expectedUserId?: string,
-): Record<string, unknown> | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const requestedAt =
-      typeof parsed.requestedAt === 'number' ? parsed.requestedAt : 0;
-    if (!requestedAt || Date.now() - requestedAt > PENDING_TTL_MS) {
-      window.localStorage.removeItem(key);
-      return null;
-    }
-    if (
-      expectedUserId &&
-      typeof parsed.userId === 'string' &&
-      parsed.userId !== expectedUserId
-    ) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function writePendingAuthMarker(
-  key: string,
-  payload: Record<string, unknown>,
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({ ...payload, requestedAt: Date.now() }),
-    );
-  } catch {
-    // ストレージ制限環境ではメモリ状態のみで継続
-  }
-}
-
-export function clearPendingAuthMarker(key: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-}
+const initialQuery = new URLSearchParams(window.location.search);
+const initialHash = new URLSearchParams(window.location.hash.slice(1));
+const callbackType = initialHash.get('type') || initialQuery.get('type');
+const emailChangeCallback = callbackType === 'email_change' || initialQuery.get('auth_action') === 'email_change';
 
 export function stripAuthCallbackParamsFromUrl(): void {
   if (typeof window === 'undefined') return;
@@ -199,16 +61,8 @@ export interface AuthContextValue {
   user: User | null;
   isPasswordRecovery: boolean;
   clearPasswordRecovery: () => void;
-  accountDeleteReady: boolean;
-  clearAccountDeleteReady: () => void;
-  passwordChangeReady: boolean;
-  clearPasswordChangeReady: () => void;
   emailChangeReady: boolean;
   clearEmailChangeReady: () => void;
-  signupCallbackReady: boolean;
-  clearSignupCallbackReady: () => void;
-  initialAuthReturnTo: string | null;
-  setAuthTransitioning: (active: boolean) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -232,173 +86,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState('');
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(
-    () => INITIAL_URL_AUTH.hasRecovery,
+    () => callbackType === 'recovery',
   );
-  const [accountDeleteReady, setAccountDeleteReady] = useState(false);
-  const [passwordChangeReady, setPasswordChangeReady] = useState(false);
   const [emailChangeReady, setEmailChangeReady] = useState(false);
-  const [signupCallbackReady, setSignupCallbackReady] = useState(false);
-  const authTransitioningRef = useRef(false);
   const consumedInitialCallbackRef = useRef(false);
-
-  const setAuthTransitioning = useCallback((active: boolean) => {
-    authTransitioningRef.current = active;
-  }, []);
 
   const clearPasswordRecovery = useCallback(() => {
     setIsPasswordRecovery(false);
-  }, []);
-
-  const clearAccountDeleteReady = useCallback(() => {
-    setAccountDeleteReady(false);
-  }, []);
-
-  const clearPasswordChangeReady = useCallback(() => {
-    setPasswordChangeReady(false);
   }, []);
 
   const clearEmailChangeReady = useCallback(() => {
     setEmailChangeReady(false);
   }, []);
 
-  const clearSignupCallbackReady = useCallback(() => {
-    setSignupCallbackReady(false);
-  }, []);
-
   useEffect(() => {
     let cancelled = false;
 
-    function handleCallbackAction(
-      event: AuthChangeEvent | 'INITIAL_LOAD',
-      authenticatedUser: User | null,
-    ) {
-      if (!authenticatedUser) return;
-
-      const isInitialCallback =
-        event === 'INITIAL_LOAD' &&
-        INITIAL_URL_AUTH.hasAuthTokens &&
-        !consumedInitialCallbackRef.current;
-
-      const isConfirmedEvent =
-        event === 'SIGNED_IN' ||
-        event === 'USER_UPDATED' ||
-        isInitialCallback;
-
-      if (!isConfirmedEvent) return;
-
-      const pendingDelete = readPendingAuthMarker(
-        PENDING_DELETE_STORAGE_KEY,
-        authenticatedUser.id,
-      );
-      const pendingPassword = readPendingAuthMarker(
-        PENDING_PASSWORD_STORAGE_KEY,
-        authenticatedUser.id,
-      );
-      const pendingSignup = readPendingAuthMarker(PENDING_SIGNUP_STORAGE_KEY);
-
-      if (
-        INITIAL_URL_AUTH.authAction === 'delete_account' &&
-        !consumedInitialCallbackRef.current &&
-        (INITIAL_URL_AUTH.hasAuthTokens || event === 'SIGNED_IN')
-      ) {
-        consumedInitialCallbackRef.current = true;
-        setAccountDeleteReady(true);
-        try {
-          window.localStorage.setItem(
-            VERIFIED_DELETE_SIGNAL_KEY,
-            String(Date.now()),
-          );
-        } catch {
-          // ignore
-        }
-        clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
-        stripAuthCallbackParamsFromUrl();
-        return;
-      }
-
-      if (
-        INITIAL_URL_AUTH.authAction === 'password_change' &&
-        !consumedInitialCallbackRef.current &&
-        (INITIAL_URL_AUTH.hasAuthTokens || event === 'SIGNED_IN')
-      ) {
-        consumedInitialCallbackRef.current = true;
-        setPasswordChangeReady(true);
-        try {
-          window.localStorage.setItem(
-            VERIFIED_PASSWORD_SIGNAL_KEY,
-            String(Date.now()),
-          );
-        } catch {
-          // ignore
-        }
-        clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
-        stripAuthCallbackParamsFromUrl();
-        return;
-      }
-
-      if (
-        (INITIAL_URL_AUTH.authAction === 'email_change' ||
-          INITIAL_URL_AUTH.tokenType === 'email_change') &&
-        !consumedInitialCallbackRef.current &&
-        (INITIAL_URL_AUTH.hasAuthTokens ||
-          event === 'USER_UPDATED' ||
-          event === 'SIGNED_IN')
-      ) {
+    function handleCallbackAction(authenticatedUser: User | null) {
+      if (authenticatedUser && emailChangeCallback && !consumedInitialCallbackRef.current) {
         consumedInitialCallbackRef.current = true;
         setEmailChangeReady(true);
         stripAuthCallbackParamsFromUrl();
-        return;
-      }
-
-      if (
-        (INITIAL_URL_AUTH.authAction === 'signup' ||
-          INITIAL_URL_AUTH.tokenType === 'signup' ||
-          (INITIAL_URL_AUTH.pathname === '/signup' &&
-            INITIAL_URL_AUTH.hasAuthTokens)) &&
-        !consumedInitialCallbackRef.current &&
-        (INITIAL_URL_AUTH.hasAuthTokens || event === 'SIGNED_IN')
-      ) {
-        consumedInitialCallbackRef.current = true;
-        setSignupCallbackReady(true);
-        stripAuthCallbackParamsFromUrl();
-        return;
-      }
-
-      if (event === 'SIGNED_IN' && pendingDelete) {
-        setAccountDeleteReady(true);
-        try {
-          window.localStorage.setItem(
-            VERIFIED_DELETE_SIGNAL_KEY,
-            String(Date.now()),
-          );
-        } catch {
-          // ignore
-        }
-        clearPendingAuthMarker(PENDING_DELETE_STORAGE_KEY);
-        return;
-      }
-
-      if (event === 'SIGNED_IN' && pendingPassword) {
-        setPasswordChangeReady(true);
-        try {
-          window.localStorage.setItem(
-            VERIFIED_PASSWORD_SIGNAL_KEY,
-            String(Date.now()),
-          );
-        } catch {
-          // ignore
-        }
-        clearPendingAuthMarker(PENDING_PASSWORD_STORAGE_KEY);
-        return;
-      }
-
-      if (event === 'SIGNED_IN' && pendingSignup) {
-        setSignupCallbackReady(true);
-        return;
-      }
-
-      if (event === 'USER_UPDATED') {
-        setEmailChangeReady(true);
       }
     }
 
@@ -414,11 +122,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           AUTH_TIMEOUT_MS,
         );
 
-        if (!cancelled && !authTransitioningRef.current) {
+        if (!cancelled) {
           const loadedUser = data.user || null;
           setUser(loadedUser);
           setAuthError('');
-          handleCallbackAction('INITIAL_LOAD', loadedUser);
+          handleCallbackAction(loadedUser);
         }
       } catch (error) {
         if (!cancelled) {
@@ -446,19 +154,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsPasswordRecovery(true);
       } else if (event === 'SIGNED_OUT') {
         setIsPasswordRecovery(false);
-        setAccountDeleteReady(false);
-        setPasswordChangeReady(false);
         setEmailChangeReady(false);
-        setSignupCallbackReady(false);
-      }
-
-      if (authTransitioningRef.current) {
-        return;
       }
 
       const nextUser = session?.user || null;
       setUser(nextUser);
-      handleCallbackAction(event, nextUser);
+      handleCallbackAction(nextUser);
     });
 
     return () => {
@@ -505,32 +206,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isPasswordRecovery,
       clearPasswordRecovery,
-      accountDeleteReady,
-      clearAccountDeleteReady,
-      passwordChangeReady,
-      clearPasswordChangeReady,
       emailChangeReady,
       clearEmailChangeReady,
-      signupCallbackReady,
-      clearSignupCallbackReady,
-      initialAuthReturnTo: INITIAL_URL_AUTH.returnTo,
-      setAuthTransitioning,
     }),
     [
-      accountDeleteReady,
       authError,
-      clearAccountDeleteReady,
       clearEmailChangeReady,
-      clearPasswordChangeReady,
       clearPasswordRecovery,
-      clearSignupCallbackReady,
       emailChangeReady,
       isPasswordRecovery,
       loading,
-      passwordChangeReady,
       profile,
-      setAuthTransitioning,
-      signupCallbackReady,
       user,
     ],
   );

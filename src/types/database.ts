@@ -311,6 +311,14 @@ export interface Database {
       };
       read_login_handoff: { Args: { p_wait_key: string }; Returns: string | null };
       end_login_handoff: { Args: { p_wait_key: string }; Returns: undefined };
+      claim_signup_handoff: {
+        Args: { p_user_id: string; p_wait_key: string; p_confirm_key: string };
+        Returns: boolean;
+      };
+      list_my_account_files: {
+        Args: Record<PropertyKey, never>;
+        Returns: { bucket_id: string; name: string }[];
+      };
       delete_user: {
         Args: Record<PropertyKey, never>;
         Returns: undefined;

@@ -48,7 +48,7 @@ Supabase管理画面の Project Settings > API から、Project URL と anon pub
 
 `.env` を変更した後は、起動中の `npm run dev` を停止して再起動してください。
 
-3. SupabaseのSQL Editorで [supabase/schema.sql](supabase/schema.sql) を実行し、続けて [supabase/login-handoff.sql](supabase/login-handoff.sql) を実行します。既存環境でメールログインを更新する場合は後者だけを適用します。
+3. SupabaseのSQL Editorで [supabase/schema.sql](supabase/schema.sql) を実行し、続けて [supabase/login-handoff.sql](supabase/login-handoff.sql)、[supabase/account-settings.sql](supabase/account-settings.sql) の順に実行します。メールログインの更新を適用済みの環境では、最後のファイルだけを実行してください。
 
 既存のSupabase環境へGoogle Maps共有URL機能だけを追加する場合は、[supabase/google-maps-migration.sql](supabase/google-maps-migration.sql) を実行してください。
 

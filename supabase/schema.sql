@@ -367,8 +367,8 @@ with check (bucket_id = 'route-photos' and auth.role() = 'authenticated');
 
 drop policy if exists "Users can delete their own route photos" on storage.objects;
 create policy "Users can delete their own route photos"
-on storage.objects for delete
-using (bucket_id = 'route-photos' and owner = auth.uid());
+on storage.objects for delete to authenticated
+using (bucket_id = 'route-photos' and (owner_id = auth.uid()::text or owner = auth.uid()));
 
 drop policy if exists "Profile icons are publicly readable" on storage.objects;
 create policy "Profile icons are publicly readable"
@@ -388,34 +388,7 @@ with check (bucket_id = 'profile-icons' and owner = auth.uid());
 
 drop policy if exists "Users can delete their own profile icons" on storage.objects;
 create policy "Users can delete their own profile icons"
-on storage.objects for delete
-using (bucket_id = 'profile-icons' and owner = auth.uid());
+on storage.objects for delete to authenticated
+using (bucket_id = 'profile-icons' and (owner_id = auth.uid()::text or owner = auth.uid()));
 
--- アカウント削除（退会）用 RPC 関数
-create or replace function public.delete_user()
-returns void
-language plpgsql
-security definer
-set search_path = public, auth
-as $$
-declare
-  target_user_id uuid := auth.uid();
-begin
-  if target_user_id is null then
-    raise exception '認証されたユーザーのみアカウントを削除できます。';
-  end if;
-
-  delete from public.route_favorites where user_id = target_user_id;
-  delete from public.route_likes where user_id = target_user_id;
-  delete from public.profile_follows
-    where follower_id = target_user_id or followee_id = target_user_id;
-  delete from public.routes where user_id = target_user_id;
-  delete from public.profiles where id = target_user_id;
-
-  delete from auth.users where id = target_user_id;
-end;
-$$;
-
-revoke all on function public.delete_user() from public;
-grant execute on function public.delete_user() to authenticated;
-
+-- Account settings functions are installed by supabase/account-settings.sql.

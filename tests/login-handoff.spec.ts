@@ -13,7 +13,7 @@ const user = {
 };
 
 async function mockLoginApi(page: Page) {
-  const state = { waitKey: randomUUID(), confirmKey: '', redirect: '', challenge: '', code: '' };
+  const state = { waitKey: randomUUID(), confirmKey: '', redirect: '', challenge: '', code: '', proof: '' };
   await page.route('http://127.0.0.1:41749/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -31,6 +31,22 @@ async function mockLoginApi(page: Page) {
         access_token: 'e30.' + payload + '.YQ', refresh_token: 'test-refresh-token',
         token_type: 'bearer', expires_in: 3600, user,
       });
+    }
+    if (url.pathname === '/auth/v1/signup') {
+      const body = request.postDataJSON();
+      expect(body.data.name).toBe('Review');
+      expect(body.code_challenge_method).toBe('s256');
+      state.challenge = body.code_challenge;
+      state.proof = body.data.signup_proof;
+      state.redirect = url.searchParams.get('redirect_to')!;
+      return reply(user);
+    }
+    if (url.pathname === '/rest/v1/rpc/claim_signup_handoff') {
+      const body = request.postDataJSON();
+      expect(body.p_user_id).toBe(user.id);
+      state.waitKey = body.p_wait_key;
+      state.confirmKey = body.p_confirm_key;
+      return reply(createHash('sha256').update(state.waitKey + ':' + state.confirmKey).digest('hex') === state.proof);
     }
     if (url.pathname === '/auth/v1/logout') return reply({});
     if (url.pathname === '/rest/v1/rpc/begin_login_handoff') return reply(state.waitKey);
@@ -59,6 +75,7 @@ async function mockLoginApi(page: Page) {
       return reply(state.code || null);
     }
     if (url.pathname === '/auth/v1/user') return reply(user);
+    if (url.pathname === '/rest/v1/routes') return reply([]);
     if (url.pathname === '/rest/v1/profiles') {
       return reply([{ id: userId, name: 'Review', bio: null, avatar_path: null }]);
     }
@@ -165,4 +182,94 @@ test('旧形式のメールを開いてもアプリ側のセッションを作�
   await expect(page).toHaveURL(/\/login-confirm\.html$/);
   expect(await page.evaluate(() => localStorage.getItem('sb-127-auth-token'))).toBeNull();
   expect(requests).toEqual([]);
+});
+
+test('新規登録したPCでのみ登録が完了し、スマホにはメール確認結果だけが表示される', async ({ page, browser }) => {
+  const state = await mockLoginApi(page);
+  await page.goto('/signup?returnTo=%2Ffaq');
+  await page.locator('#signup-name').fill('Review');
+  await page.locator('#signup-email').fill(user.email);
+  await page.locator('#signup-password').fill('registration-password');
+  await page.locator('#signup-password-confirm').fill('registration-password');
+  await page.getByRole('button', { name: '登録する', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '新規登録のメール認証待ち' })).toBeVisible();
+  await page.reload();
+  const phone = await browser.newContext({ isMobile: true });
+  try {
+    const mail = await phone.newPage();
+    await openConfirmation(mail, state);
+    await expect(page).toHaveURL(/\/faq$/);
+    expect(await page.evaluate(() => localStorage.getItem('sb-127-auth-token'))).toBeTruthy();
+    expect(await mail.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+  } finally {
+    await phone.close();
+  }
+});
+
+test('設定で現在のパスワードを確認して変更し、削除は確認後にだけ実行する', async ({ page }) => {
+  const state = await mockLoginApi(page);
+  await startLogin(page, '/profile');
+  state.code = randomUUID();
+  await expect(page).toHaveURL(/\/profile$/);
+
+  let changed = false;
+  let deleted = false;
+  let files = [{ bucket_id: 'profile-icons', name: userId + '/old-avatar.jpg' }];
+  let removalFails = true;
+  const mailRequests: string[] = [];
+  page.on('request', request => {
+    if (/\/auth\/v1\/(otp|resend|reauthenticate)/.test(request.url())) mailRequests.push(request.url());
+  });
+  await page.route('**/auth/v1/token?grant_type=password', async route => {
+    if (route.request().postDataJSON().password === 'incorrect-password') {
+      await route.fulfill({ status: 400, json: { error: 'invalid_grant' } });
+    } else {
+      await route.fallback();
+    }
+  });
+  await page.route('**/auth/v1/user', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    expect(route.request().postDataJSON()).toMatchObject({ current_password: 'review-password', password: 'new-password' });
+    changed = true;
+    await route.fulfill({ json: user });
+  });
+  await page.route('**/rest/v1/rpc/list_my_account_files', route => route.fulfill({ json: files }));
+  await page.route('**/storage/v1/object/profile-icons', async route => {
+    expect(route.request().postDataJSON().prefixes).toEqual(files.map(file => file.name));
+    if (removalFails) return route.fulfill({ status: 403, json: { message: 'Storage unavailable' } });
+    await route.fulfill({ json: files });
+    files = [];
+  });
+  await page.route('**/rest/v1/rpc/delete_user', async route => {
+    expect(files).toEqual([]);
+    deleted = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.locator('#profile-current-password-input').fill('incorrect-password');
+  await page.locator('#profile-password-input').fill('new-password');
+  await page.locator('#profile-password-confirm-input').fill('new-password');
+  const change = page.getByRole('button', { name: 'パスワードを変更する', exact: true });
+  await change.click();
+  await expect(page.getByText('現在のパスワードが正しくありません。', { exact: true })).toBeVisible();
+  expect(changed).toBe(false);
+  await page.locator('#profile-current-password-input').fill('review-password');
+  await change.click();
+  await expect(page.getByText('パスワードを変更しました。', { exact: true })).toBeVisible();
+  expect(changed).toBe(true);
+
+  const open = page.getByRole('button', { name: 'アカウントを削除する', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'アカウントを削除してもよいですか？' });
+  await open.click();
+  await dialog.getByText('キャンセル').click();
+  expect(deleted).toBe(false);
+  await open.click();
+  await dialog.getByRole('button', { name: '削除する' }).click();
+  await expect(dialog.getByText('Storage unavailable')).toBeVisible();
+  expect(deleted).toBe(false);
+  removalFails = false;
+  await dialog.getByRole('button', { name: '削除する' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  expect(deleted).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem('sb-127-auth-token'))).toBeNull();
+  expect(mailRequests).toEqual([]);
 });
