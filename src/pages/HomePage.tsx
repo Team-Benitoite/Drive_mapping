@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabase';
 import { getRouteGoogleMapsUrl } from '../utils/googleMaps';
 import { getPrefectureName } from '../utils/prefectures';
 import { getPublicPhotoUrl } from '../utils/routeData';
+import { Link } from '../utils/navigation';
 import { getErrorMessage } from '../utils/errors';
 import type { PrefectureCounts, TopPrefecture } from '../types/models';
 
@@ -17,6 +18,8 @@ export default function HomePage() {
   const [counts, setCounts] = useState<PrefectureCounts>({});
   const [topPrefectures, setTopPrefectures] = useState<TopPrefecture[]>([]);
   const [popularRoutes, setPopularRoutes] = useState<Record<number, TopPrefecture>>({});
+  const [totalRoutes, setTotalRoutes] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [tutorialOpen, setTutorialOpen] = useState(false);
 
@@ -47,9 +50,13 @@ export default function HomePage() {
     let cancelled = false;
 
     async function loadData() {
-      if (!supabase) return;
+      if (!supabase) {
+        if (!cancelled) setLoaded(true);
+        return;
+      }
       const nextCounts: PrefectureCounts = {};
       const popularByPrefecture = new Map<number, TopPrefecture>();
+      let loadedCount = 0;
 
       try {
         // ページ単位で集計し、取得上限を超える投稿もランキングに含める。
@@ -70,7 +77,10 @@ export default function HomePage() {
           if (fetchError) throw fetchError;
           if (cancelled) return;
 
-          for (const route of data || []) {
+          const rows = data || [];
+          loadedCount += rows.length;
+
+          for (const route of rows) {
             const prefCodes = Array.from(
               new Set(
                 [
@@ -79,14 +89,14 @@ export default function HomePage() {
                 ].filter((code): code is number => Number.isFinite(code) && code > 0),
               ),
             );
-            const likeCount = route.route_likes.length;
-            const photo = route.route_photos[0];
+            const likeCount = (route.route_likes || []).length;
+            const photo = (route.route_photos || [])[0];
             const imageUrl =
               getPublicPhotoUrl(photo?.thumb_path || photo?.storage_path) || null;
             const mapsUrl = getRouteGoogleMapsUrl({
               address: route.address,
               google_maps_url: route.google_maps_url,
-              route_points: route.route_points,
+              route_points: route.route_points || [],
               title: route.title,
               prefecture_name: getPrefectureName(route.prefecture_code),
             });
@@ -106,9 +116,10 @@ export default function HomePage() {
               }
             }
           }
-          if (!data || data.length < pageSize) break;
+          if (rows.length < pageSize) break;
         }
         if (cancelled) return;
+        setTotalRoutes(loadedCount);
         setCounts(nextCounts);
         const routesMap: Record<number, TopPrefecture> = {};
         popularByPrefecture.forEach((v, k) => {
@@ -134,6 +145,8 @@ export default function HomePage() {
         setTopPrefectures(topUniqueRoutes);
       } catch (fetchError) {
         if (!cancelled) setError(getErrorMessage(fetchError, '投稿データの取得に失敗しました。'));
+      } finally {
+        if (!cancelled) setLoaded(true);
       }
     }
 
@@ -152,31 +165,21 @@ export default function HomePage() {
             usage="気になる都道府県マスをクリックするとその地域の投稿一覧へ移動します。盤面はドラッグで移動でき、マウスホイールや右下ボタン（スマホは2本指ピンチ）で拡大・縮小できます。"
           />
         </div>
-
-        <button
-          type="button"
-          className="game-header-btn tutorial-guide-btn"
-          onClick={() => setTutorialOpen(true)}
-        >
-          <svg
-            viewBox="0 0 20 20"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M2.5 4.5C2.5 3.67 3.17 3 4 3H9.5V16.5H4C3.17 16.5 2.5 15.83 2.5 15V4.5Z" />
-            <path d="M17.5 4.5C17.5 3.67 16.83 3 16 3H10.5V16.5H16C16.83 16.5 17.5 15.83 17.5 15V4.5Z" />
-          </svg>
-          使い方ガイド（チュートリアル）
-        </button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <JapanMap counts={counts} topPrefectures={topPrefectures} popularRoutes={popularRoutes} />
+      {loaded && !error && totalRoutes === 0 && (
+        <div className="panel routes-empty-state home-empty-state">
+          <p className="routes-empty-title">
+            まだ投稿されたルートがありません。最初のルートを登録してみましょう！
+          </p>
+          <div className="actions">
+            <Link href="/routes/new" className="button button-primary">
+              最初のルートを投稿する
+            </Link>
+          </div>
+        </div>
+      )}
       <WelcomeTutorialModal
         open={tutorialOpen}
         onClose={handleCloseTutorial}

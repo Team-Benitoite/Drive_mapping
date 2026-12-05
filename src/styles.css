@@ -3916,18 +3916,6 @@ button.otp-text-btn:disabled {
    ウェルカム＆操作説明ポップアップ（チュートリアルモーダル）
    ========================================================================== */
 
-button.tutorial-guide-btn {
-  background: #fef9c3;
-  color: var(--game-dark);
-  padding: 9px 16px;
-  font-size: 13px;
-}
-
-button.tutorial-guide-btn:hover {
-  background: var(--game-yellow);
-  color: var(--game-dark);
-}
-
 @keyframes tutorialOverlayFadeIn {
   from {
     opacity: 0;
@@ -3940,11 +3928,11 @@ button.tutorial-guide-btn:hover {
 @keyframes tutorialPopIn {
   0% {
     opacity: 0;
-    transform: translateY(38px) scale(0.9);
+    transform: translateY(38px) scale(0.92);
   }
   65% {
     opacity: 1;
-    transform: translateY(-8px) scale(1.02);
+    transform: translateY(-8px) scale(1.015);
   }
   84% {
     transform: translateY(3px) scale(0.995);
@@ -3991,27 +3979,27 @@ button.tutorial-guide-btn:hover {
   position: fixed;
   inset: 0;
   z-index: 260;
-  background: rgba(15, 23, 42, 0.68);
-  backdrop-filter: blur(3px);
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
+  padding: 20px 14px;
   animation: tutorialOverlayFadeIn 0.22s ease-out forwards;
 }
 
 .tutorial-modal-card {
-  width: min(520px, 100%);
+  width: min(680px, 92vw);
   max-height: calc(100dvh - 36px);
   overflow-y: auto;
   background: #ffffff;
-  border: 3.5px solid var(--game-dark);
-  border-radius: 22px;
+  border: 4px solid var(--game-dark);
+  border-radius: 26px;
   box-shadow: var(--game-shadow-lg);
-  padding: 20px 24px 22px;
+  padding: 28px 34px 30px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
   animation: tutorialPopIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
@@ -4022,13 +4010,20 @@ button.tutorial-guide-btn:hover {
   gap: 12px;
 }
 
+.tutorial-topbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .tutorial-step-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 12px;
-  border: 2px solid var(--game-dark);
-  border-radius: 10px;
-  font-size: 12px;
+  padding: 6px 14px;
+  border: 2.5px solid var(--game-dark);
+  border-radius: 12px;
+  font-size: 13.5px;
   font-weight: 900;
   letter-spacing: 0.06em;
   color: var(--game-dark);
@@ -4052,18 +4047,27 @@ button.tutorial-guide-btn:hover {
   background: #fecdd3;
 }
 
+.tutorial-step-counter {
+  font-size: 14.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: #334155;
+}
+
 button.tutorial-close-btn {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 2.5px solid var(--game-dark);
-  border-radius: 12px;
+  border-radius: 13px;
   background: #f8fafc;
   color: var(--game-dark);
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 900;
   line-height: 1;
   box-shadow: none;
+  flex-shrink: 0;
 }
 
 button.tutorial-close-btn:hover,
@@ -4079,7 +4083,7 @@ button.tutorial-close-btn:active {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 10px;
+  gap: 13px;
 }
 
 .tutorial-step-stage.is-dir-next {
@@ -4092,9 +4096,9 @@ button.tutorial-close-btn:active {
 
 .tutorial-visual-frame {
   width: 100%;
-  padding: 12px 14px;
-  border: 2.5px solid var(--game-dark);
-  border-radius: 16px;
+  padding: 18px 20px;
+  border: 3px solid var(--game-dark);
+  border-radius: 18px;
   background: #f8fafc;
   display: flex;
   align-items: center;
@@ -4123,7 +4127,7 @@ button.tutorial-close-btn:active {
 }
 
 .tutorial-visual-float {
-  width: min(260px, 100%);
+  width: min(300px, 100%);
   animation: tutorialFloatBob 2.8s ease-in-out infinite;
 }
 
@@ -4135,7 +4139,7 @@ button.tutorial-close-btn:active {
 
 .tutorial-step-title {
   margin: 4px 0 0;
-  font-size: clamp(19px, 3vw, 22px);
+  font-size: clamp(22px, 3.2vw, 27px);
   font-weight: 900;
   line-height: 1.35;
   color: var(--game-dark);
@@ -4145,39 +4149,111 @@ button.tutorial-close-btn:active {
 
 .tutorial-step-body {
   margin: 0;
-  font-size: 14.5px;
+  max-width: 58ch;
+  font-size: 16px;
   font-weight: 700;
-  line-height: 1.7;
-  color: #334155;
+  line-height: 1.75;
+  color: #1e293b;
+}
+
+.tutorial-points-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 14px 16px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  text-align: left;
+  background: #f8fafc;
+  border: 2.5px solid var(--game-dark);
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+.tutorial-point-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  box-shadow: none;
+}
+
+.tutorial-point-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  margin-top: 1px;
+  border: 2px solid var(--game-dark);
+  border-radius: 8px;
+  background: var(--game-yellow);
+  color: var(--game-dark);
+  font-size: 13.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.tutorial-point-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tutorial-point-keyword {
+  align-self: flex-start;
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.4;
+  color: var(--game-dark);
+  background: linear-gradient(transparent 62%, #fde047 62%);
+}
+
+.tutorial-point-detail {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: #475569;
 }
 
 .tutorial-step-hint {
   margin: 0;
-  padding: 7px 12px;
+  width: 100%;
+  padding: 9px 14px;
   border: 2px dashed #94a3b8;
-  border-radius: 10px;
-  background: #f8fafc;
-  font-size: 12.5px;
+  border-radius: 12px;
+  background: #fffbeb;
+  font-size: 13.5px;
   font-weight: 800;
-  color: #475569;
-  line-height: 1.45;
+  color: #334155;
+  line-height: 1.5;
   box-shadow: none;
+}
+
+.tutorial-progress-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
 }
 
 .tutorial-dots-row {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding-top: 2px;
+  gap: 10px;
 }
 
 button.tutorial-dot {
-  width: 12px;
-  height: 12px;
-  min-width: 12px;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
   padding: 0;
-  border: 2px solid var(--game-dark);
+  border: 2.5px solid var(--game-dark);
   border-radius: 999px;
   background: #e2e8f0;
   box-shadow: none;
@@ -4194,7 +4270,7 @@ button.tutorial-dot:hover {
 }
 
 button.tutorial-dot.is-active {
-  width: 28px;
+  width: 38px;
   background: var(--game-yellow);
   box-shadow: none;
 }
@@ -4203,18 +4279,19 @@ button.tutorial-dot.is-active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   margin: 0 auto;
-  font-size: 13px;
+  padding: 4px 8px;
+  font-size: 14.5px;
   font-weight: 800;
-  color: #475569;
+  color: #334155;
   cursor: var(--cursor-pointer);
   user-select: none;
 }
 
 .tutorial-dismiss-check input[type="checkbox"] {
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   margin: 0;
   accent-color: var(--game-blue);
   box-shadow: none;
@@ -4225,15 +4302,16 @@ button.tutorial-dot.is-active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
 }
 
 button.tutorial-nav-btn {
   flex: 1 1 0;
-  border-radius: 14px;
-  border: 2.5px solid var(--game-dark);
-  padding: 11px 16px;
-  font-size: 14px;
+  min-height: 52px;
+  border-radius: 16px;
+  border: 3px solid var(--game-dark);
+  padding: 13px 22px;
+  font-size: 16px;
   font-weight: 900;
   box-shadow: none;
 }
@@ -4283,22 +4361,55 @@ button.tutorial-nav-btn.is-start:hover {
 }
 
 @media (max-width: 600px) {
-  button.tutorial-guide-btn {
-    width: 100%;
-    justify-content: center;
+  .tutorial-modal-overlay {
+    padding: 14px 12px;
   }
 
   .tutorial-modal-card {
-    padding: 16px 16px 18px;
-    gap: 12px;
+    width: 92vw;
+    padding: 20px 18px 22px;
+    gap: 14px;
+    border-radius: 22px;
+  }
+
+  .tutorial-visual-frame {
+    padding: 12px 14px;
   }
 
   .tutorial-visual-float {
-    width: min(215px, 100%);
+    width: min(230px, 100%);
+  }
+
+  .tutorial-step-title {
+    font-size: 21px;
   }
 
   .tutorial-step-body {
+    font-size: 15px;
+    line-height: 1.7;
+  }
+
+  .tutorial-points-list {
+    padding: 12px 13px;
+    gap: 9px;
+  }
+
+  .tutorial-point-keyword {
+    font-size: 14.5px;
+  }
+
+  .tutorial-point-detail {
     font-size: 13.5px;
+  }
+
+  .tutorial-step-hint {
+    font-size: 13px;
+  }
+
+  button.tutorial-nav-btn {
+    min-height: 48px;
+    padding: 12px 14px;
+    font-size: 15px;
   }
 }
 
@@ -4310,6 +4421,29 @@ button.tutorial-nav-btn.is-start:hover {
   .tutorial-step-title {
     animation: none;
   }
+}
+
+/* ==========================================================================
+   空状態（Empty State）表示
+   ========================================================================== */
+
+.routes-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.home-empty-state {
+  margin-top: 18px;
+}
+
+.routes-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.65;
+  color: var(--game-dark);
 }
 
 /* ==========================================================================

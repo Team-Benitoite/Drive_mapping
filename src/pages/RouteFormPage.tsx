@@ -766,6 +766,9 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
           .select('id')
           .single();
         if (insertError) throw insertError;
+        if (!data || !Number.isFinite(data.id)) {
+          throw new Error('作成した投稿IDの取得に失敗しました。');
+        }
         routeId = data.id;
       }
 
@@ -825,7 +828,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
               <HelpTip
                 title="タイトル（必須）"
                 description="投稿一覧や日本地図の人気カードに表示されるドライブコースの名前です（100文字以内）。"
-                usage="「湘南海岸サンセットロード」のように、走る場所や魅力が伝わるタイトルを入力してください。"
+                usage="「海沿いサンセットロード」のように、走る場所や魅力が伝わるタイトルを入力してください。"
               />
             </div>
             <input
@@ -1099,7 +1102,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 type="text"
                 value={form.goalLabel}
                 onChange={(event) => updateField('goalLabel', event.target.value)}
-                placeholder="地点名（例: 江の島展望灯台）"
+                placeholder="地点名（例: 〇〇展望灯台）"
               />
               <input
                 type="text"

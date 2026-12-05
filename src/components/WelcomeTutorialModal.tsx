@@ -8,12 +8,18 @@ export interface WelcomeTutorialModalProps {
   onClose: (dontShowAgain: boolean) => void;
 }
 
+interface TutorialPointItem {
+  keyword: string;
+  detail: string;
+}
+
 interface TutorialStepItem {
   id: string;
   badge: string;
   accentClass: string;
   title: string;
   body: string;
+  points: TutorialPointItem[];
   hint: string;
   illustration: ReactNode;
 }
@@ -24,8 +30,18 @@ const TUTORIAL_STEPS: TutorialStepItem[] = [
     badge: 'WELCOME',
     accentClass: 'is-welcome',
     title: 'Drive mappingへようこそ！',
-    body: '気になるルートを探してみましょう！日本全国のドライブコースやおすすめスポットを地図から楽しく見つけられるマップアプリです。',
-    hint: '4つのステップで基本の使い方をご紹介します',
+    body: '日本全国のドライブコースやおすすめスポットを、ボードゲームのような日本地図から楽しく探して記録できるマップアプリです。',
+    points: [
+      {
+        keyword: '地図から直感的に探せる',
+        detail: '都道府県マスを選んで、地域の人気ルートをチェックできます。',
+      },
+      {
+        keyword: 'お気に入りを共有・保存',
+        detail: '見つけたコースの保存や、あなたの走ったルートの投稿もできます。',
+      },
+    ],
+    hint: '4つのポイントで基本の使い方をご案内します（約30秒）',
     illustration: (
       <svg
         viewBox="0 0 220 120"
@@ -55,8 +71,18 @@ const TUTORIAL_STEPS: TutorialStepItem[] = [
     badge: 'STEP 01',
     accentClass: 'is-map',
     title: '1. 地図を動かしてルートを探そう',
-    body: 'TOP画面の日本地図をドラッグでスクロールしたり、拡大・縮小しながら都道府県ごとのコースを探せます。上部の「投稿一覧」からエリアやキーワードで検索することもできます。',
-    hint: '都道府県マスをタップすると、その地域の投稿一覧へ進めます',
+    body: 'TOP画面の日本地図は、ドラッグで自由に動かしたり拡大・縮小したりしながら都道府県ごとのコースを探せます。',
+    points: [
+      {
+        keyword: '都道府県マスをタップ',
+        detail: '気になる地域をクリックすると、その都道府県の投稿一覧へ移動します。',
+      },
+      {
+        keyword: '上部の「投稿一覧」から検索',
+        detail: 'エリアやキーワードで条件を絞ってルートを探すこともできます。',
+      },
+    ],
+    hint: '右上の「投稿件数」ボタンをONにすると、投稿が多い県がひと目でわかります',
     illustration: (
       <svg
         viewBox="0 0 220 120"
@@ -81,9 +107,19 @@ const TUTORIAL_STEPS: TutorialStepItem[] = [
     id: 'discover',
     badge: 'STEP 02',
     accentClass: 'is-discover',
-    title: '2. ルート詳細やおすすめ情報をチェック',
-    body: '気になるルートや「おすすめイベント」カードをタップすると、写真や経由スポット、Googleマップでの経路案内などの詳細情報をすぐに確認できます。',
-    hint: 'いいね・お気に入り登録で気になったコースを保存できます',
+    title: '2. 詳細・経由地・経路案内をチェック',
+    body: '気になるルートや「おすすめイベント」カードを開くと、写真や経由スポットなどの詳細情報をまとめて確認できます。',
+    points: [
+      {
+        keyword: 'Googleマップですぐ案内',
+        detail: 'スタートからゴール・経由地を含むルート案内をワンタップで開けます。',
+      },
+      {
+        keyword: 'いいね・お気に入り保存',
+        detail: '走ってみたいコースを保存して、あとから見返すことができます。',
+      },
+    ],
+    hint: '地図上で都道府県にカーソルを合わせると、地域のNo.1人気ルートが表示されます',
     illustration: (
       <svg
         viewBox="0 0 220 120"
@@ -108,9 +144,19 @@ const TUTORIAL_STEPS: TutorialStepItem[] = [
     id: 'create',
     badge: 'STEP 03',
     accentClass: 'is-create',
-    title: '3. あなたのドライブを投稿・記録しよう',
-    body: 'ログインすると、メニューの「投稿する」から自分が走ったお気に入りルートを写真や地図付きで登録できます。登録した投稿やフォローはマイページでいつでも管理できます。',
-    hint: 'スタート地点・経由地・GoogleマップURLもかんたんに登録できます',
+    title: '3. ドライブを投稿・記録しよう',
+    body: 'アカウント登録してログインすると、走ったお気に入りコースを写真や地図付きでみんなにシェアできます。',
+    points: [
+      {
+        keyword: 'メニューの「投稿する」から登録',
+        detail: 'スタート・経由地・ゴールやGoogleマップURL、写真もかんたんに登録できます。',
+      },
+      {
+        keyword: 'マイページでまとめて管理',
+        detail: '自分の投稿の編集や、お気に入り・フォロー中ユーザーの確認ができます。',
+      },
+    ],
+    hint: '1枚目に選んだ写真が一覧・おすすめカードのサムネイルになります',
     illustration: (
       <svg
         viewBox="0 0 220 120"
@@ -134,9 +180,19 @@ const TUTORIAL_STEPS: TutorialStepItem[] = [
     id: 'ready',
     badge: 'READY!',
     accentClass: 'is-ready',
-    title: '準備バッチリ！',
+    title: '準備バッチリ！さあ出発しよう',
     body: '説明は以上です！ルート検索や登録を楽しみましょう！',
-    hint: '右上の「使い方ガイド（チュートリアル）」ボタンからいつでも見返せます',
+    points: [
+      {
+        keyword: 'まずは日本地図をクリック',
+        detail: '気になる都道府県や左側の「おすすめイベント」から覗いてみましょう。',
+      },
+      {
+        keyword: '困ったときはメニューの「よくある質問」へ',
+        detail: '右上三本バーのメニューから、ログインや投稿の詳しいQ&Aを確認できます。',
+      },
+    ],
+    hint: '下の「さっそく始める！」を押すと日本地図画面へ進みます',
     illustration: (
       <svg
         viewBox="0 0 220 120"
@@ -240,9 +296,14 @@ export default function WelcomeTutorialModal({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="tutorial-modal-topbar">
-          <span className={`tutorial-step-badge ${currentStep.accentClass}`}>
-            {currentStep.badge}
-          </span>
+          <div className="tutorial-topbar-meta">
+            <span className={`tutorial-step-badge ${currentStep.accentClass}`}>
+              {currentStep.badge}
+            </span>
+            <span className="tutorial-step-counter" aria-live="polite">
+              STEP {stepIndex + 1} / {totalSteps}
+            </span>
+          </div>
           <button
             type="button"
             className="tutorial-close-btn"
@@ -270,28 +331,44 @@ export default function WelcomeTutorialModal({
 
           <p className="tutorial-step-body">{currentStep.body}</p>
 
+          <ul className="tutorial-points-list">
+            {currentStep.points.map((point, idx) => (
+              <li key={point.keyword} className="tutorial-point-item">
+                <span className="tutorial-point-num" aria-hidden="true">
+                  {idx + 1}
+                </span>
+                <div className="tutorial-point-copy">
+                  <strong className="tutorial-point-keyword">{point.keyword}</strong>
+                  <span className="tutorial-point-detail">{point.detail}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+
           <p className="tutorial-step-hint">{currentStep.hint}</p>
         </div>
 
-        <div className="tutorial-dots-row" role="tablist" aria-label="チュートリアル進捗">
-          {TUTORIAL_STEPS.map((step, index) => {
-            const active = index === stepIndex;
-            return (
-              <button
-                key={step.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-label={`ステップ ${index + 1}: ${step.title}`}
-                className={`tutorial-dot${active ? ' is-active' : ''}`}
-                onClick={() => {
-                  if (index === stepIndex) return;
-                  setDirection(index > stepIndex ? 'next' : 'prev');
-                  setStepIndex(index);
-                }}
-              />
-            );
-          })}
+        <div className="tutorial-progress-block">
+          <div className="tutorial-dots-row" role="tablist" aria-label="チュートリアル進捗">
+            {TUTORIAL_STEPS.map((step, index) => {
+              const active = index === stepIndex;
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={`ステップ ${index + 1}: ${step.title}`}
+                  className={`tutorial-dot${active ? ' is-active' : ''}`}
+                  onClick={() => {
+                    if (index === stepIndex) return;
+                    setDirection(index > stepIndex ? 'next' : 'prev');
+                    setStepIndex(index);
+                  }}
+                />
+              );
+            })}
+          </div>
         </div>
 
         <label className="tutorial-dismiss-check">

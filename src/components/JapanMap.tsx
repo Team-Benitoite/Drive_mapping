@@ -168,50 +168,6 @@ const areas: [code: number, name: string, coords: string][] = [
   [1, '北海道', '672,80,672,187,638,213,638,246,689,246,689,228,712,227,753,256,802,228,845,228,846,158,812,158,716,80'],
 ];
 
-// 初期注目ルート（デフォルト）
-const DEFAULT_TOP_PREFECTURES: TopPrefecture[] = [
-  {
-    route_id: 1,
-    prefecture_code: 14,
-    title: '湘南海岸〜江の島 サンセットオーシャンロード',
-    like_count: 42,
-    image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg',
-    google_maps_url: buildGoogleMapsSearchUrl('湘南海岸 江の島'),
-  },
-  {
-    route_id: 2,
-    prefecture_code: 22,
-    title: '伊豆スカイライン＆富士山パノラマライン',
-    like_count: 36,
-    image_url: '/src/assets/images/drive_fuji_panorama_1794028779954.jpg',
-    google_maps_url: buildGoogleMapsSearchUrl('伊豆スカイライン 富士山'),
-  },
-  {
-    route_id: 3,
-    prefecture_code: 1,
-    title: '美瑛 パッチワークの路＆青い池ドライブ',
-    like_count: 29,
-    image_url: '/src/assets/images/drive_biei_hills_1794028780301.jpg',
-    google_maps_url: buildGoogleMapsSearchUrl('美瑛 パッチワークの路 青い池'),
-  },
-];
-
-// 都道府県ホバー時の代表ルート（写真付きフォールバック名所ルート）
-const FALLBACK_PREF_ROUTES: Record<number, { title: string; image_url: string; likes: number }> = {
-  1: { title: '美瑛 パッチワークの路＆青い池ドライブ', image_url: '/src/assets/images/drive_biei_hills_1794028780301.jpg', likes: 29 },
-  13: { title: 'レインボーブリッジ＆お台場ベイエリアナイトクルーズ', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 28 },
-  14: { title: '湘南海岸〜江の島 サンセットオーシャンロード', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 42 },
-  17: { title: '千里浜なぎさドライブウェイ 砂浜オーシャンロード', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 24 },
-  20: { title: 'ビーナスライン 白樺湖〜霧ヶ峰高原パノラマ', image_url: '/src/assets/images/drive_fuji_panorama_1794028779954.jpg', likes: 31 },
-  22: { title: '伊豆スカイライン＆富士山パノラマライン', image_url: '/src/assets/images/drive_fuji_panorama_1794028779954.jpg', likes: 36 },
-  26: { title: '嵐山〜高雄パークウェイ 古都パノラマドライブ', image_url: '/src/assets/images/drive_fuji_panorama_1794028779954.jpg', likes: 27 },
-  27: { title: '阪神高速湾岸線＆南港サンセットクルーズ', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 22 },
-  28: { title: '明石海峡大橋＆淡路島サンセットライン', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 25 },
-  35: { title: '角島大橋 エメラルドグリーン海上ドライブルート', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 38 },
-  40: { title: '志賀島シーサイドライン＆海の中道ドライブ', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 26 },
-  47: { title: '古宇利大橋＆美ら海エメラルドオーシャンロード', image_url: '/src/assets/images/drive_shonan_coastal_1794028779907.jpg', likes: 39 },
-};
-
 export interface JapanMapProps {
   counts: PrefectureCounts;
   topPrefectures?: TopPrefecture[];
@@ -239,7 +195,6 @@ export default function JapanMap({
   popularRoutes = {},
   hrefForCode,
   showTopCards = true,
-  strictTopCards = false,
   topCardsBadge = 'POPULAR ROUTES',
   topCardsTitle = '注目の人気ドライブコース',
   showHeatToggle = true,
@@ -253,18 +208,8 @@ export default function JapanMap({
 
   const displayCards = useMemo(() => {
     if (!showTopCards) return [];
-    if (strictTopCards) {
-      return topPrefectures.slice(0, 3);
-    }
-    const combined: TopPrefecture[] = [...topPrefectures];
-    for (const fallback of DEFAULT_TOP_PREFECTURES) {
-      if (combined.length >= 3) break;
-      if (!combined.some((item) => item.prefecture_code === fallback.prefecture_code)) {
-        combined.push(fallback);
-      }
-    }
-    return combined.slice(0, 3);
-  }, [showTopCards, strictTopCards, topPrefectures]);
+    return (topPrefectures || []).slice(0, 3);
+  }, [showTopCards, topPrefectures]);
 
   const hasCards = displayCards.length > 0;
 
@@ -807,16 +752,15 @@ export default function JapanMap({
     return points.join(' ');
   }
 
-  // ホバー中の都道府県のNo.1ルート情報（写真urlを確実に提供）
+  // ホバー中の都道府県のNo.1ルート情報（実データのみ表示）
   const activeHoverRoute = useMemo(() => {
     if (!hoveredPref) return null;
     const prefName = formatPrefectureShortName(hoveredPref, prefectureMap[hoveredPref] || '');
     const region = getRegionByCode(hoveredPref);
     const count = counts[hoveredPref] || 0;
+    const live = popularRoutes?.[hoveredPref];
 
-    // 1. 実データがあり写真もある場合
-    if (popularRoutes[hoveredPref]) {
-      const live = popularRoutes[hoveredPref];
+    if (live) {
       return {
         prefecture_code: hoveredPref,
         prefecture_name: prefName,
@@ -824,52 +768,22 @@ export default function JapanMap({
         route_id: live.route_id,
         title: live.title,
         like_count: live.like_count,
-        image_url: live.image_url || FALLBACK_PREF_ROUTES[hoveredPref]?.image_url || '/src/assets/images/drive_shonan_coastal_1794028779907.jpg',
+        image_url: live.image_url || '',
         count,
       };
     }
 
-    // 2. strictTopCards（プロフィール画面など）の場合はユーザー固有の件数・状態のみ表示
-    if (strictTopCards) {
-      return {
-        prefecture_code: hoveredPref,
-        prefecture_name: prefName,
-        region_name: region.name,
-        route_id: undefined,
-        title: `${prefName}の投稿ルート一覧を見る`,
-        like_count: 0,
-        image_url: '',
-        count,
-      };
-    }
-
-    // 3. フォールバック名所ルートがある場合
-    const fallback = FALLBACK_PREF_ROUTES[hoveredPref];
-    if (fallback) {
-      return {
-        prefecture_code: hoveredPref,
-        prefecture_name: prefName,
-        region_name: region.name,
-        route_id: undefined,
-        title: fallback.title,
-        like_count: fallback.likes,
-        image_url: fallback.image_url,
-        count,
-      };
-    }
-
-    // 4. 一般的なご案内（写真付き）
     return {
       prefecture_code: hoveredPref,
       prefecture_name: prefName,
       region_name: region.name,
       route_id: undefined,
-      title: `${prefName}の絶景オーシャン＆マウンテンドライブ`,
-      like_count: count > 0 ? count * 3 : 15,
-      image_url: '/src/assets/images/drive_fuji_panorama_1794028779954.jpg',
+      title: count > 0 ? `${prefName}の投稿ルート一覧を見る` : `${prefName}の投稿はまだありません`,
+      like_count: 0,
+      image_url: '',
       count,
     };
-  }, [hoveredPref, popularRoutes, counts, strictTopCards]);
+  }, [hoveredPref, popularRoutes, counts]);
 
   return (
     <div className="japan-map-component-root">
@@ -1159,9 +1073,9 @@ export default function JapanMap({
             tabIndex={0}
           >
             <div className="pref-hover-header">
-              <span className="pref-hover-crown">👑</span>
+              <span className="pref-hover-crown">{activeHoverRoute.route_id ? '👑' : '📍'}</span>
               <span className="pref-hover-badge-title">
-                {activeHoverRoute.prefecture_name} {activeHoverRoute.route_id || !strictTopCards ? 'No.1 ルート' : 'マップ'}
+                {activeHoverRoute.prefecture_name} {activeHoverRoute.route_id ? 'No.1 ルート' : 'エリア'}
               </span>
               <span className="pref-hover-region">{activeHoverRoute.region_name}</span>
             </div>
@@ -1178,9 +1092,11 @@ export default function JapanMap({
               <div className="pref-hover-text-wrap">
                 <p className="pref-hover-route-title">{activeHoverRoute.title}</p>
                 <div className="pref-hover-meta">
-                  <span className="pref-hover-likes">
-                    <span className="likes-heart-icon">♥</span> {activeHoverRoute.like_count} pt
-                  </span>
+                  {activeHoverRoute.route_id !== undefined && (
+                    <span className="pref-hover-likes">
+                      <span className="likes-heart-icon">♥</span> {activeHoverRoute.like_count} pt
+                    </span>
+                  )}
                   <span className="pref-hover-count">投稿: {activeHoverRoute.count}件</span>
                 </div>
               </div>
