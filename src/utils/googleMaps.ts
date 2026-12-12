@@ -1,4 +1,6 @@
 import type { RouteLocationPoint, RouteLocationSource } from '../types/models';
+import { matchPrefectureCodeFromAddress } from './addressLookup';
+import { prefectures } from './prefectures';
 
 const DIRECTIONS_URL = 'https://www.google.com/maps/dir/';
 const EMBED_DIRECTIONS_URL =
@@ -10,6 +12,12 @@ interface DirectionsParts {
   waypoints: string[];
 }
 
+export interface ParsedRoutePointInfo {
+  label: string;
+  address: string;
+  prefectureCode: string;
+}
+
 export interface ParsedGoogleMapsRoute {
   isValidGoogleMapsUrl: boolean;
   isShortenedUrl: boolean;
@@ -17,8 +25,13 @@ export interface ParsedGoogleMapsRoute {
   start: string;
   goal: string;
   waypoints: string[];
+  startPoint: ParsedRoutePointInfo | null;
+  goalPoint: ParsedRoutePointInfo | null;
+  waypointPoints: ParsedRoutePointInfo[];
   destinationAddressCandidate: string;
   destinationCoords: { lat: number; lng: number } | null;
+  detectedPrefectureCode: string;
+  detectedSubPrefectureCodes: string[];
 }
 
 function pointLocation(point: RouteLocationPoint): string {
@@ -184,10 +197,118 @@ export function parseCoordinateText(
   return { lat, lng };
 }
 
+function parseCoordinateWithLabel(
+  value: string,
+): { coords: { lat: number; lng: number }; label: string } | null {
+  const trimmed = value.replace(/^loc:/i, '').trim();
+  const labeledMatch = trimmed.match(
+    /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*\((.+)\)$/,
+  );
+  if (labeledMatch) {
+    const coords = parseCoordinateText(`${labeledMatch[1]},${labeledMatch[2]}`);
+    if (coords) {
+      return { coords, label: labeledMatch[3].trim() };
+    }
+  }
+  return null;
+}
+
 function extractCoordinatesFromPathAt(pathname: string): { lat: number; lng: number } | null {
   const atMatch = pathname.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
   if (!atMatch) return null;
   return parseCoordinateText(`${atMatch[1]},${atMatch[2]}`);
+}
+
+function extractExactPinCoordinates(rawUrl: string): { lat: number; lng: number } | null {
+  const matches = Array.from(
+    rawUrl.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g),
+  );
+  if (!matches.length) return null;
+  const lastMatch = matches[matches.length - 1];
+  return parseCoordinateText(`${lastMatch[1]},${lastMatch[2]}`);
+}
+
+function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
+  let text = String(rawSegment || '').trim();
+  if (!text) {
+    return { label: '', address: '', prefectureCode: '' };
+  }
+
+  const labeledCoords = parseCoordinateWithLabel(text);
+  if (labeledCoords) {
+    text = labeledCoords.label;
+  }
+
+  if (parseCoordinateText(text)) {
+    return { label: text, address: '', prefectureCode: '' };
+  }
+
+  const cleaned = text
+    .replace(/^(?:日本|Japan)[\s,、]+/i, '')
+    .trim();
+
+  if (!cleaned) {
+    return { label: '', address: '', prefectureCode: '' };
+  }
+
+  let label = cleaned;
+  let address = '';
+
+  const postalMatch = cleaned.match(/〒\s*\d{3}-?\d{4}/);
+  if (postalMatch && postalMatch.index !== undefined) {
+    const beforePostal = cleaned
+      .slice(0, postalMatch.index)
+      .replace(/[、,\s]+$/g, '')
+      .trim();
+    const afterPostal = cleaned
+      .slice(postalMatch.index + postalMatch[0].length)
+      .replace(/^[、,\s]+/g, '')
+      .trim();
+
+    if (beforePostal && afterPostal) {
+      label = beforePostal;
+      address = afterPostal;
+    } else if (afterPostal) {
+      label = afterPostal;
+      address = afterPostal;
+    } else if (beforePostal) {
+      label = beforePostal;
+    }
+  } else {
+    let earliestPrefIndex = -1;
+    for (const prefecture of prefectures) {
+      const idx = cleaned.indexOf(prefecture.name);
+      if (idx !== -1 && (earliestPrefIndex === -1 || idx < earliestPrefIndex)) {
+        earliestPrefIndex = idx;
+      }
+    }
+
+    if (earliestPrefIndex > 0) {
+      const beforePref = cleaned.slice(0, earliestPrefIndex);
+      const hasSeparator = /[、,\s]$/.test(beforePref);
+      const trimmedBefore = beforePref.replace(/[、,\s]+$/g, '').trim();
+      const addrPart = cleaned.slice(earliestPrefIndex).trim();
+
+      if (hasSeparator && trimmedBefore) {
+        label = trimmedBefore;
+        address = addrPart;
+      } else {
+        label = cleaned;
+        address = addrPart;
+      }
+    } else if (earliestPrefIndex === 0) {
+      label = cleaned;
+      address = cleaned;
+    }
+  }
+
+  const prefectureCode = matchPrefectureCodeFromAddress(address || label);
+
+  return {
+    label,
+    address,
+    prefectureCode,
+  };
 }
 
 export function parseGoogleMapsRouteUrl(
@@ -200,8 +321,13 @@ export function parseGoogleMapsRouteUrl(
     start: '',
     goal: '',
     waypoints: [],
+    startPoint: null,
+    goalPoint: null,
+    waypointPoints: [],
     destinationAddressCandidate: '',
     destinationCoords: null,
+    detectedPrefectureCode: '',
+    detectedSubPrefectureCodes: [],
   };
 
   const trimmed = String(rawUrl || '').trim();
@@ -224,19 +350,19 @@ export function parseGoogleMapsRouteUrl(
       };
     }
 
-    let start = '';
-    let goal = '';
-    let waypoints: string[] = [];
+    let rawStart = '';
+    let rawGoal = '';
+    let rawWaypoints: string[] = [];
 
     // 1. Maps URLs API (?origin=...&destination=...&waypoints=...)
     const originParam = url.searchParams.get('origin');
     const destinationParam = url.searchParams.get('destination');
     const waypointsParam = url.searchParams.get('waypoints');
     if (originParam || destinationParam) {
-      start = originParam ? decodeLocationSegment(originParam) : '';
-      goal = destinationParam ? decodeLocationSegment(destinationParam) : '';
+      rawStart = originParam ? decodeLocationSegment(originParam) : '';
+      rawGoal = destinationParam ? decodeLocationSegment(destinationParam) : '';
       if (waypointsParam) {
-        waypoints = waypointsParam
+        rawWaypoints = waypointsParam
           .split('|')
           .map((item) => decodeLocationSegment(item))
           .filter(Boolean);
@@ -244,26 +370,26 @@ export function parseGoogleMapsRouteUrl(
     }
 
     // 2. Classic directions params (?saddr=...&daddr=...)
-    if (!start && !goal) {
+    if (!rawStart && !rawGoal) {
       const saddr = url.searchParams.get('saddr');
       const daddr = url.searchParams.get('daddr');
       if (saddr || daddr) {
-        start = saddr ? decodeLocationSegment(saddr) : '';
+        rawStart = saddr ? decodeLocationSegment(saddr) : '';
         if (daddr) {
           const parts = decodeLocationSegment(daddr)
             .split(/\s+to:/i)
             .map((part) => part.trim())
             .filter(Boolean);
           if (parts.length > 0) {
-            goal = parts[parts.length - 1];
-            waypoints = parts.slice(0, -1);
+            rawGoal = parts[parts.length - 1];
+            rawWaypoints = parts.slice(0, -1);
           }
         }
       }
     }
 
     // 3. Path-based /maps/dir/origin/.../destination/@...
-    if (!start && !goal && url.pathname.includes('/maps/dir/')) {
+    if (!rawStart && !rawGoal && url.pathname.includes('/maps/dir/')) {
       const dirTail = url.pathname.split('/maps/dir/')[1] || '';
       const rawSegments = dirTail.split('/');
       const cleanedSegments: string[] = [];
@@ -279,7 +405,8 @@ export function parseGoogleMapsRouteUrl(
           segment.startsWith('@') ||
           segment.startsWith('data=') ||
           segment.startsWith('am=') ||
-          segment.startsWith('entry=')
+          segment.startsWith('entry=') ||
+          segment.startsWith('!')
         ) {
           break;
         }
@@ -287,16 +414,16 @@ export function parseGoogleMapsRouteUrl(
       }
 
       if (cleanedSegments.length >= 2) {
-        start = cleanedSegments[0];
-        goal = cleanedSegments[cleanedSegments.length - 1];
-        waypoints = cleanedSegments.slice(1, -1).filter(Boolean);
+        rawStart = cleanedSegments[0];
+        rawGoal = cleanedSegments[cleanedSegments.length - 1];
+        rawWaypoints = cleanedSegments.slice(1, -1).filter(Boolean);
       } else if (cleanedSegments.length === 1 && cleanedSegments[0]) {
-        goal = cleanedSegments[0];
+        rawGoal = cleanedSegments[0];
       }
     }
 
-    // 4. Place / Search URLs (/maps/place/..., /maps/search/?query=..., ?q=...)
-    if (!goal && url.pathname.includes('/maps/place/')) {
+    // 4. Place / Search URLs (/maps/place/..., /maps/search/..., ?query=..., ?q=...)
+    if (!rawGoal && url.pathname.includes('/maps/place/')) {
       const placeTail = url.pathname.split('/maps/place/')[1] || '';
       const placeSegment = placeTail
         .split('/')
@@ -304,35 +431,86 @@ export function parseGoogleMapsRouteUrl(
           (segment) =>
             segment &&
             !segment.startsWith('@') &&
-            !segment.startsWith('data='),
+            !segment.startsWith('data=') &&
+            !segment.startsWith('!'),
         );
       if (placeSegment) {
-        goal = decodeLocationSegment(placeSegment);
+        rawGoal = decodeLocationSegment(placeSegment);
       }
     }
 
-    if (!goal) {
+    if (!rawGoal && url.pathname.includes('/maps/search/')) {
+      const searchTail = url.pathname.split('/maps/search/')[1] || '';
+      const searchSegment = searchTail
+        .split('/')
+        .find(
+          (segment) =>
+            segment &&
+            !segment.startsWith('@') &&
+            !segment.startsWith('data=') &&
+            !segment.startsWith('!'),
+        );
+      if (searchSegment) {
+        rawGoal = decodeLocationSegment(searchSegment);
+      }
+    }
+
+    if (!rawGoal) {
       const queryParam =
         url.searchParams.get('query') || url.searchParams.get('q');
       if (queryParam) {
-        goal = decodeLocationSegment(queryParam);
+        rawGoal = decodeLocationSegment(queryParam);
       }
     }
 
+    const startPoint = rawStart ? extractPlaceAndAddress(rawStart) : null;
+    const goalPoint = rawGoal ? extractPlaceAndAddress(rawGoal) : null;
+    const waypointPoints = rawWaypoints
+      .map((wp) => extractPlaceAndAddress(wp))
+      .filter((point) => Boolean(point.label || point.address));
+
+    const start = startPoint?.label || '';
+    const goal = goalPoint?.label || '';
+    const waypoints = waypointPoints.map((point) => point.label);
+
+    const labeledQueryCoords = rawGoal ? parseCoordinateWithLabel(rawGoal)?.coords : null;
     const goalCoords =
-      parseCoordinateText(goal) || extractCoordinatesFromPathAt(url.pathname);
+      labeledQueryCoords ||
+      parseCoordinateText(rawGoal) ||
+      extractExactPinCoordinates(trimmed) ||
+      extractCoordinatesFromPathAt(url.pathname);
+
     const destinationAddressCandidate =
-      goal && !parseCoordinateText(goal) ? goal : '';
+      goalPoint?.address ||
+      (goal && !parseCoordinateText(goal) ? goal : '') ||
+      startPoint?.address ||
+      '';
+
+    const prefCandidates = [
+      goalPoint?.prefectureCode,
+      ...waypointPoints.map((point) => point.prefectureCode),
+      startPoint?.prefectureCode,
+    ].filter((code): code is string => Boolean(code));
+
+    const detectedPrefectureCode = prefCandidates[0] || '';
+    const detectedSubPrefectureCodes = Array.from(
+      new Set(prefCandidates.filter((code) => code !== detectedPrefectureCode)),
+    );
 
     return {
       isValidGoogleMapsUrl: true,
       isShortenedUrl: false,
-      hasParsedRoute: Boolean(start || goal),
+      hasParsedRoute: Boolean(start || goal || waypointPoints.length > 0),
       start,
       goal,
       waypoints,
+      startPoint,
+      goalPoint,
+      waypointPoints,
       destinationAddressCandidate,
       destinationCoords: goalCoords,
+      detectedPrefectureCode,
+      detectedSubPrefectureCodes,
     };
   } catch {
     return emptyResult;

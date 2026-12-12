@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import AuthGuard from '../components/AuthGuard';
 import HelpTip from '../components/HelpTip';
 import PrefectureSelect from '../components/PrefectureSelect';
@@ -6,12 +13,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { storageBucket, supabase } from '../lib/supabase';
 import {
   isGoogleMapsUrl,
+  parseCoordinateText,
   parseGoogleMapsRouteUrl,
   type ParsedGoogleMapsRoute,
 } from '../utils/googleMaps';
 import {
   lookupAddressByPostalCode,
-  matchPrefectureCodeFromAddress,
   reverseGeocodeToJapaneseAddress,
 } from '../utils/addressLookup';
 import { getPrefectureName, prefectures } from '../utils/prefectures';
@@ -55,6 +62,157 @@ const emptyForm: RouteFormValues = {
   goalLabel: '',
   goalAddress: '',
 };
+
+const ROUTE_CREATE_DRAFT_KEY = 'drive_mapping_route_create_draft_v1';
+const ROUTE_EDIT_DRAFT_PREFIX = 'drive_mapping_route_edit_draft_v1_';
+
+interface StoredRouteDraft {
+  form: RouteFormValues;
+  updatedAt: number;
+}
+
+function getDraftStorage(isEditMode: boolean): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return isEditMode ? window.sessionStorage : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function getDraftStorageKey(isEditMode: boolean, routeId?: number): string | null {
+  if (!isEditMode) return ROUTE_CREATE_DRAFT_KEY;
+  if (routeId === undefined) return null;
+  return `${ROUTE_EDIT_DRAFT_PREFIX}${routeId}`;
+}
+
+function sanitizeMiddlePoints(raw: unknown): MiddlePointInput[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [{ label: '', address: '' }];
+  }
+  const sanitized = raw.map((item) => {
+    const obj =
+      item && typeof item === 'object'
+        ? (item as Record<string, unknown>)
+        : {};
+    return {
+      label: typeof obj.label === 'string' ? obj.label : '',
+      address: typeof obj.address === 'string' ? obj.address : '',
+    };
+  });
+  return sanitized.length > 0 ? sanitized : [{ label: '', address: '' }];
+}
+
+function sanitizeRouteFormValues(raw: unknown): RouteFormValues {
+  const obj =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    title: typeof obj.title === 'string' ? obj.title : '',
+    summary: typeof obj.summary === 'string' ? obj.summary : '',
+    description: typeof obj.description === 'string' ? obj.description : '',
+    address: typeof obj.address === 'string' ? obj.address : '',
+    siteUrl: typeof obj.siteUrl === 'string' ? obj.siteUrl : '',
+    googleMapsUrl: typeof obj.googleMapsUrl === 'string' ? obj.googleMapsUrl : '',
+    prefectureCode:
+      typeof obj.prefectureCode === 'string' ? obj.prefectureCode : '',
+    subPrefectureCodes: Array.isArray(obj.subPrefectureCodes)
+      ? obj.subPrefectureCodes.filter(
+          (item): item is string => typeof item === 'string' && Boolean(item),
+        )
+      : [],
+    startLabel: typeof obj.startLabel === 'string' ? obj.startLabel : '',
+    startAddress: typeof obj.startAddress === 'string' ? obj.startAddress : '',
+    middlePoints: sanitizeMiddlePoints(obj.middlePoints),
+    goalLabel: typeof obj.goalLabel === 'string' ? obj.goalLabel : '',
+    goalAddress: typeof obj.goalAddress === 'string' ? obj.goalAddress : '',
+  };
+}
+
+function hasAnyFormContent(values: RouteFormValues): boolean {
+  if (
+    values.title.trim() ||
+    values.summary.trim() ||
+    values.description.trim() ||
+    values.address.trim() ||
+    values.siteUrl.trim() ||
+    values.googleMapsUrl.trim() ||
+    values.prefectureCode ||
+    values.subPrefectureCodes.length > 0 ||
+    values.startLabel.trim() ||
+    values.startAddress.trim() ||
+    values.goalLabel.trim() ||
+    values.goalAddress.trim()
+  ) {
+    return true;
+  }
+
+  return values.middlePoints.some(
+    (point) => Boolean(point.label.trim() || point.address.trim()),
+  );
+}
+
+function readDraftPayload(
+  isEditMode: boolean,
+  routeId?: number,
+): StoredRouteDraft | null {
+  const storage = getDraftStorage(isEditMode);
+  const key = getDraftStorageKey(isEditMode, routeId);
+  if (!storage || !key) return null;
+
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const candidateForm =
+      parsed && typeof parsed === 'object' && 'form' in parsed
+        ? sanitizeRouteFormValues(parsed.form)
+        : sanitizeRouteFormValues(parsed);
+
+    if (!hasAnyFormContent(candidateForm)) {
+      return null;
+    }
+
+    const updatedAt =
+      parsed && typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now();
+    return { form: candidateForm, updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeDraftPayload(
+  isEditMode: boolean,
+  routeId: number | undefined,
+  values: RouteFormValues,
+): number | null {
+  const storage = getDraftStorage(isEditMode);
+  const key = getDraftStorageKey(isEditMode, routeId);
+  if (!storage || !key) return null;
+
+  try {
+    if (!hasAnyFormContent(values)) {
+      storage.removeItem(key);
+      return null;
+    }
+    const updatedAt = Date.now();
+    const payload: StoredRouteDraft = { form: values, updatedAt };
+    storage.setItem(key, JSON.stringify(payload));
+    return updatedAt;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraftPayload(isEditMode: boolean, routeId?: number): void {
+  const storage = getDraftStorage(isEditMode);
+  const key = getDraftStorageKey(isEditMode, routeId);
+  if (!storage || !key) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+    // ストレージアクセス制限時は無視
+  }
+}
 
 function safeStorageName(file: File): string {
   const extension = file.name.includes('.')
@@ -239,10 +397,17 @@ function PointAddressAutofill({
 export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
   const isEditMode = mode === 'edit';
   const { user } = useAuth();
-  const [form, setForm] = useState<RouteFormValues>(emptyForm);
-  const [middlePointKeys, setMiddlePointKeys] = useState<string[]>([
-    'middle-point-init-0',
-  ]);
+
+  const [initialDraft] = useState<StoredRouteDraft | null>(() =>
+    readDraftPayload(isEditMode, id),
+  );
+  const [form, setForm] = useState<RouteFormValues>(() =>
+    initialDraft ? initialDraft.form : emptyForm,
+  );
+  const [middlePointKeys, setMiddlePointKeys] = useState<string[]>(() => {
+    const count = initialDraft ? initialDraft.form.middlePoints.length : 1;
+    return Array.from({ length: Math.max(1, count) }, (_, idx) => `middle-point-init-${idx}`);
+  });
   const [files, setFiles] = useState<File[]>([]);
   const [existingPhotos, setExistingPhotos] = useState<RouteDetailPhoto[]>([]);
   const [deletePhotoIds, setDeletePhotoIds] = useState<number[]>([]);
@@ -251,14 +416,22 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
   const [error, setError] = useState('');
   const [notOwner, setNotOwner] = useState(false);
 
-  const middleKeySeqRef = useRef(0);
-  const middlePointKeysRef = useRef<string[]>(['middle-point-init-0']);
+  const [hasSavedDraft, setHasSavedDraft] = useState<boolean>(() =>
+    Boolean(initialDraft),
+  );
+  const [draftNotice, setDraftNotice] = useState('');
+  const [applyingMapsUrl, setApplyingMapsUrl] = useState(false);
+  const [mapsApplyStatus, setMapsApplyStatus] = useState<
+    'success' | 'notice' | 'warning' | null
+  >(null);
+  const [mapsApplyMessage, setMapsApplyMessage] = useState('');
 
-  const lastAutoFillRef = useRef({
-    address: '',
-    startLabel: '',
-    goalLabel: '',
-  });
+  const middleKeySeqRef = useRef(0);
+  const middlePointKeysRef = useRef<string[]>(middlePointKeys);
+  const formRef = useRef<RouteFormValues>(form);
+  const lastSavedAtRef = useRef<number>(initialDraft?.updatedAt ?? 0);
+  const isDirtyRef = useRef<boolean>(Boolean(initialDraft));
+  const suppressNextAutoSaveRef = useRef<boolean>(false);
 
   const pageTitle = isEditMode ? '投稿編集' : '投稿作成';
 
@@ -293,6 +466,101 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     };
   }, [filePreviews]);
 
+  const createMiddlePointKey = useCallback((): string => {
+    middleKeySeqRef.current += 1;
+    return `middle-point-${middleKeySeqRef.current}`;
+  }, []);
+
+  const syncMiddlePointKeys = useCallback((nextKeys: string[]) => {
+    middlePointKeysRef.current = nextKeys;
+    setMiddlePointKeys(nextKeys);
+  }, []);
+
+  // 入力が変更されるたびにリアルタイムで自動保存
+  useEffect(() => {
+    formRef.current = form;
+
+    if (isEditMode && loading) return;
+    if (suppressNextAutoSaveRef.current) {
+      suppressNextAutoSaveRef.current = false;
+      return;
+    }
+    if (isEditMode && !isDirtyRef.current) return;
+
+    if (hasAnyFormContent(form)) {
+      const savedAt = writeDraftPayload(isEditMode, id, form);
+      if (savedAt !== null) {
+        lastSavedAtRef.current = savedAt;
+      }
+      setHasSavedDraft(true);
+    } else {
+      clearDraftPayload(isEditMode, id);
+      lastSavedAtRef.current = 0;
+      setHasSavedDraft(false);
+    }
+  }, [form, isEditMode, id, loading]);
+
+  // 別アプリ・別タブへの移動時のフラッシュ保存と、復帰時の自動復元
+  useEffect(() => {
+    function flushDraftToStorage() {
+      if (isEditMode && loading) return;
+      if (isEditMode && !isDirtyRef.current) return;
+      if (suppressNextAutoSaveRef.current) return;
+
+      const current = formRef.current;
+      if (hasAnyFormContent(current)) {
+        const savedAt = writeDraftPayload(isEditMode, id, current);
+        if (savedAt !== null) {
+          lastSavedAtRef.current = savedAt;
+        }
+      }
+    }
+
+    function restoreDraftIfNeeded() {
+      if (isEditMode && loading) return;
+      const saved = readDraftPayload(isEditMode, id);
+      if (!saved) return;
+
+      const currentEmpty = !hasAnyFormContent(formRef.current);
+      if (currentEmpty || saved.updatedAt > lastSavedAtRef.current) {
+        lastSavedAtRef.current = saved.updatedAt;
+        isDirtyRef.current = true;
+        formRef.current = saved.form;
+        setForm(saved.form);
+        syncMiddlePointKeys(
+          saved.form.middlePoints.map(() => createMiddlePointKey()),
+        );
+        setHasSavedDraft(true);
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        flushDraftToStorage();
+      } else if (document.visibilityState === 'visible') {
+        restoreDraftIfNeeded();
+      }
+    }
+
+    function handleFocusOrShow() {
+      restoreDraftIfNeeded();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocusOrShow);
+    window.addEventListener('pageshow', handleFocusOrShow);
+    window.addEventListener('pagehide', flushDraftToStorage);
+    window.addEventListener('beforeunload', flushDraftToStorage);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocusOrShow);
+      window.removeEventListener('pageshow', handleFocusOrShow);
+      window.removeEventListener('pagehide', flushDraftToStorage);
+      window.removeEventListener('beforeunload', flushDraftToStorage);
+    };
+  }, [createMiddlePointKey, id, isEditMode, loading, syncMiddlePointKeys]);
+
   function handleRemoveNewFile(targetIndex: number) {
     setFiles((current) => current.filter((_, index) => index !== targetIndex));
   }
@@ -301,12 +569,16 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     field: Field,
     value: RouteFormValues[Field],
   ) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => ({ ...current, [field]: value }));
   }
 
   const hasMainPrefecture = Boolean(form.prefectureCode);
 
   function handleMainPrefectureChange(nextCode: string) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => ({
       ...current,
       prefectureCode: nextCode,
@@ -318,6 +590,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
 
   function toggleSubPrefecture(code: string) {
     if (!form.prefectureCode || code === form.prefectureCode) return;
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => {
       const exists = current.subPrefectureCodes.includes(code);
       return {
@@ -329,76 +603,161 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     });
   }
 
-  function createMiddlePointKey(): string {
-    middleKeySeqRef.current += 1;
-    return `middle-point-${middleKeySeqRef.current}`;
-  }
+  async function handleUseGoogleMapsUrl() {
+    const trimmedUrl = form.googleMapsUrl.trim();
+    setMapsApplyMessage('');
+    setMapsApplyStatus(null);
 
-  function syncMiddlePointKeys(nextKeys: string[]) {
-    middlePointKeysRef.current = nextKeys;
-    setMiddlePointKeys(nextKeys);
-  }
+    if (!trimmedUrl) {
+      setMapsApplyStatus('warning');
+      setMapsApplyMessage(
+        'GoogleマップのURLを入力してから「URLを使用（ルート情報を反映）」ボタンを押してください。',
+      );
+      return;
+    }
 
-  function handleGoogleMapsUrlChange(nextUrl: string) {
-    const parsed = parseGoogleMapsRouteUrl(nextUrl);
-    let generatedKeys: string[] | null = null;
+    const parsed = parseGoogleMapsRouteUrl(trimmedUrl);
+    if (!parsed.isValidGoogleMapsUrl) {
+      setMapsApplyStatus('warning');
+      setMapsApplyMessage(
+        '有効なGoogleマップのHTTPS URLを入力してください（https://www.google.com/maps/... または https://maps.app.goo.gl/...）。',
+      );
+      return;
+    }
 
-    setForm((current) => {
-      const next = { ...current, googleMapsUrl: nextUrl };
+    if (parsed.isShortenedUrl) {
+      setMapsApplyStatus('notice');
+      setMapsApplyMessage(
+        '短縮URLの場合はブラウザで開いた後の長いURLを貼り付けるか、下の欄に直接入力してください。',
+      );
+      return;
+    }
 
-      if (parsed.hasParsedRoute) {
-        if (
-          parsed.start &&
-          (!current.startLabel.trim() ||
-            current.startLabel === lastAutoFillRef.current.startLabel)
-        ) {
-          next.startLabel = parsed.start;
-          lastAutoFillRef.current.startLabel = parsed.start;
-        }
-        if (
-          parsed.goal &&
-          (!current.goalLabel.trim() ||
-            current.goalLabel === lastAutoFillRef.current.goalLabel)
-        ) {
-          next.goalLabel = parsed.goal;
-          lastAutoFillRef.current.goalLabel = parsed.goal;
-        }
-        if (
-          parsed.waypoints.length > 0 &&
-          normalizeMiddlePoints(current.middlePoints).length === 0
-        ) {
-          next.middlePoints = parsed.waypoints.map((wp) => ({
-            label: wp,
-            address: '',
-          }));
-          generatedKeys = parsed.waypoints.map(() => createMiddlePointKey());
-        }
-        if (
-          parsed.destinationAddressCandidate &&
-          (!current.address.trim() ||
-            current.address === lastAutoFillRef.current.address)
-        ) {
-          next.address = parsed.destinationAddressCandidate;
-          lastAutoFillRef.current.address = parsed.destinationAddressCandidate;
-          if (!current.prefectureCode) {
-            const matchedPref = matchPrefectureCodeFromAddress(
-              parsed.destinationAddressCandidate,
-            );
-            if (matchedPref) {
-              next.prefectureCode = matchedPref;
-              next.subPrefectureCodes = current.subPrefectureCodes.filter(
-                (c) => c !== matchedPref,
-              );
-            }
-          }
+    setApplyingMapsUrl(true);
+
+    try {
+      let resolvedAddress = '';
+      let resolvedPrefCode = '';
+
+      if (
+        parsed.destinationCoords &&
+        (!parsed.goalPoint?.address || !parsed.detectedPrefectureCode)
+      ) {
+        try {
+          const geo = await reverseGeocodeToJapaneseAddress(
+            parsed.destinationCoords.lat,
+            parsed.destinationCoords.lng,
+          );
+          resolvedAddress = geo.address;
+          resolvedPrefCode = geo.prefectureCode;
+        } catch {
+          // 逆ジオコーディングに失敗してもURL文字列の解析結果は反映する
         }
       }
 
-      return next;
-    });
+      if (!parsed.hasParsedRoute && !resolvedAddress) {
+        setMapsApplyStatus('warning');
+        setMapsApplyMessage(
+          'URLからルート情報や住所を読み取れませんでした。経路やスポットを表示した長いURLを貼り付けるか、下の欄に直接入力してください。',
+        );
+        return;
+      }
 
-    if (generatedKeys) {
-      syncMiddlePointKeys(generatedKeys);
+      const nextMiddleKeys =
+        parsed.waypointPoints.length > 0
+          ? parsed.waypointPoints.map(() => createMiddlePointKey())
+          : null;
+
+      isDirtyRef.current = true;
+      setDraftNotice('');
+
+      setForm((current) => {
+        const next: RouteFormValues = { ...current };
+
+        if (parsed.startPoint) {
+          if (parsed.startPoint.label) {
+            if (
+              !parsed.startPoint.address &&
+              current.startLabel &&
+              parsed.startPoint.label !== current.startLabel
+            ) {
+              next.startAddress = '';
+            }
+            next.startLabel = parsed.startPoint.label;
+          }
+          if (parsed.startPoint.address) {
+            next.startAddress = parsed.startPoint.address;
+          }
+        }
+
+        if (parsed.waypointPoints.length > 0) {
+          next.middlePoints = parsed.waypointPoints.map((wp) => ({
+            label: wp.label,
+            address: wp.address,
+          }));
+        }
+
+        if (parsed.goalPoint || resolvedAddress) {
+          const goalLabelIsCoordsOnly = Boolean(
+            parsed.goalPoint && parseCoordinateText(parsed.goalPoint.label),
+          );
+          const nextGoalLabel =
+            parsed.goalPoint?.label && !goalLabelIsCoordsOnly
+              ? parsed.goalPoint.label
+              : resolvedAddress || current.goalLabel;
+          const bestGoalAddress =
+            parsed.goalPoint?.address || resolvedAddress || '';
+
+          if (
+            !bestGoalAddress &&
+            current.goalLabel &&
+            nextGoalLabel !== current.goalLabel
+          ) {
+            next.goalAddress = '';
+          }
+          next.goalLabel = nextGoalLabel;
+
+          if (bestGoalAddress) {
+            next.goalAddress = bestGoalAddress;
+          }
+        }
+
+        const bestMainAddress =
+          parsed.goalPoint?.address ||
+          resolvedAddress ||
+          parsed.destinationAddressCandidate ||
+          parsed.startPoint?.address ||
+          '';
+        if (bestMainAddress) {
+          next.address = bestMainAddress;
+        }
+
+        const mainPref = parsed.detectedPrefectureCode || resolvedPrefCode || '';
+        if (mainPref) {
+          next.prefectureCode = mainPref;
+          next.subPrefectureCodes = Array.from(
+            new Set(
+              [
+                ...current.subPrefectureCodes,
+                ...parsed.detectedSubPrefectureCodes,
+              ].filter((code) => code && code !== mainPref),
+            ),
+          );
+        }
+
+        return next;
+      });
+
+      if (nextMiddleKeys) {
+        syncMiddlePointKeys(nextMiddleKeys);
+      }
+
+      setMapsApplyStatus('success');
+      setMapsApplyMessage(
+        'URLからルート情報と住所を反映しました。内容を確認・修正してください。',
+      );
+    } finally {
+      setApplyingMapsUrl(false);
     }
   }
 
@@ -407,6 +766,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     address: string,
     prefectureCode: string,
   ) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => {
       const next: RouteFormValues = { ...current, [field]: address };
       if (!current.prefectureCode && prefectureCode) {
@@ -424,6 +785,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     address: string,
     prefectureCode: string,
   ) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => {
       const targetIndex = middlePointKeysRef.current.indexOf(pointKey);
       if (targetIndex < 0 || targetIndex >= current.middlePoints.length) {
@@ -449,6 +812,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
   }
 
   function addMiddlePoint() {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     const nextKey = createMiddlePointKey();
     syncMiddlePointKeys([...middlePointKeysRef.current, nextKey]);
     setForm((current) => ({
@@ -462,6 +827,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     field: keyof MiddlePointInput,
     value: string,
   ) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     setForm((current) => ({
       ...current,
       middlePoints: current.middlePoints.map((point, currentIndex) =>
@@ -471,17 +838,45 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
   }
 
   function removeMiddlePoint(index: number) {
+    isDirtyRef.current = true;
+    setDraftNotice('');
     syncMiddlePointKeys(
       middlePointKeysRef.current.filter(
         (_key, currentIndex) => currentIndex !== index,
       ),
     );
-    setForm((current) => ({
-      ...current,
-      middlePoints: current.middlePoints.filter(
+    setForm((current) => {
+      const remaining = current.middlePoints.filter(
         (_point, currentIndex) => currentIndex !== index,
-      ),
-    }));
+      );
+      return {
+        ...current,
+        middlePoints: remaining,
+      };
+    });
+  }
+
+  function handleClearForm() {
+    suppressNextAutoSaveRef.current = true;
+    isDirtyRef.current = false;
+    lastSavedAtRef.current = 0;
+    clearDraftPayload(isEditMode, id);
+
+    const freshEmptyForm: RouteFormValues = {
+      ...emptyForm,
+      subPrefectureCodes: [],
+      middlePoints: [{ label: '', address: '' }],
+    };
+    formRef.current = freshEmptyForm;
+    setForm(freshEmptyForm);
+    syncMiddlePointKeys([createMiddlePointKey()]);
+    setFiles([]);
+    setDeletePhotoIds([]);
+    setError('');
+    setMapsApplyMessage('');
+    setMapsApplyStatus(null);
+    setHasSavedDraft(false);
+    setDraftNotice('入力内容と下書きをクリアしました。');
   }
 
   useEffect(() => {
@@ -530,6 +925,22 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         return;
       }
 
+      setExistingPhotos(data.route_photos || []);
+
+      const existingEditDraft = readDraftPayload(true, id);
+      if (existingEditDraft) {
+        isDirtyRef.current = true;
+        lastSavedAtRef.current = existingEditDraft.updatedAt;
+        formRef.current = existingEditDraft.form;
+        setForm(existingEditDraft.form);
+        syncMiddlePointKeys(
+          existingEditDraft.form.middlePoints.map(() => createMiddlePointKey()),
+        );
+        setHasSavedDraft(true);
+        setLoading(false);
+        return;
+      }
+
       const startPoint = data.route_points?.find(
         (point) => point.point_type === 'start',
       );
@@ -549,7 +960,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
       const initialMiddlePoints =
         middlePoints.length > 0 ? middlePoints : [{ label: '', address: '' }];
 
-      setForm({
+      const loadedValues: RouteFormValues = {
         title: data.title || '',
         summary: data.summary || '',
         description: data.description || '',
@@ -570,17 +981,19 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         middlePoints: initialMiddlePoints,
         goalLabel: goalPoint?.label || '',
         goalAddress: goalPoint?.address || '',
-      });
+      };
+
+      isDirtyRef.current = false;
+      formRef.current = loadedValues;
+      setForm(loadedValues);
       syncMiddlePointKeys(
         initialMiddlePoints.map(() => createMiddlePointKey()),
       );
-
-      setExistingPhotos(data.route_photos || []);
       setLoading(false);
     }
 
-    loadRoute();
-  }, [id, isEditMode, user]);
+    void loadRoute();
+  }, [createMiddlePointKey, id, isEditMode, syncMiddlePointKeys, user]);
 
   function validate(): string {
     if (!form.title.trim() || form.title.length > 100) {
@@ -777,6 +1190,13 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
       await deleteSelectedPhotos(client, routeId);
       await uploadPhotos(client, user.id, routeId);
 
+      // 登録・更新成功時のみ下書きを削除してリセット
+      suppressNextAutoSaveRef.current = true;
+      isDirtyRef.current = false;
+      lastSavedAtRef.current = 0;
+      clearDraftPayload(isEditMode, id);
+      setHasSavedDraft(false);
+
       navigate(`/routes/${routeId}`);
     } catch (submitError) {
       setError(getErrorMessage(submitError, '保存に失敗しました。'));
@@ -814,336 +1234,87 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
               description={
                 isEditMode
                   ? '投稿済みのドライブコースの内容・都道府県・ルート地点・写真を更新する画面です。'
-                  : 'おすすめのドライブコースやツーリングルートを新しく投稿して共有する画面です。'
+                  : 'おすすめのドライブコースやツーリングルートを新しく投稿して共有する画面です。入力内容は自動で下書き保存されます。'
               }
-              usage="タイトルとメイン都道府県を入力し、必要に応じてルート地点やGoogleマップURL、写真（最大10枚）を設定して「投稿する／更新する」を押してください。"
+              usage="一番上のGoogleマップURL欄からルート情報を自動反映するか、タイトル・メイン都道府県・ルート地点を入力して「投稿する／更新する」を押してください。"
             />
           </div>
+
+          {(hasSavedDraft || draftNotice) && (
+            <div className="draft-status-banner" role="status">
+              <span className="draft-status-text">
+                {draftNotice
+                  ? draftNotice
+                  : '入力内容を自動保存しています（別アプリやタブへ移動しても保持されます）'}
+              </span>
+              {hasSavedDraft && (
+                <button
+                  type="button"
+                  className="draft-clear-btn"
+                  onClick={handleClearForm}
+                >
+                  入力内容をクリア
+                </button>
+              )}
+            </div>
+          )}
+
           {error && <p className="error">{error}</p>}
 
           <form onSubmit={handleSubmit}>
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-title">タイトル（必須）</label>
-              <HelpTip
-                title="タイトル（必須）"
-                description="投稿一覧や日本地図の人気カードに表示されるドライブコースの名前です（100文字以内）。"
-                usage="「海沿いサンセットロード」のように、走る場所や魅力が伝わるタイトルを入力してください。"
-              />
-            </div>
-            <input
-              id="route-title"
-              type="text"
-              maxLength={100}
-              value={form.title}
-              onChange={(event) => updateField('title', event.target.value)}
-              required
-            />
-          </div>
-
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-summary">概要（任意）</label>
-              <HelpTip
-                title="概要（任意）"
-                description="一覧カードに短く表示されるキャッチコピー・一言まとめです（255文字以内）。"
-                usage="「海沿いを走る約40kmの爽快コース」など、コースの特徴を1〜2行で入力できます。"
-              />
-            </div>
-            <input
-              id="route-summary"
-              type="text"
-              maxLength={255}
-              value={form.summary}
-              onChange={(event) => updateField('summary', event.target.value)}
-            />
-          </div>
-
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-description">説明（任意）</label>
-              <HelpTip
-                title="説明（任意）"
-                description="投稿詳細ページに表示されるコースの見どころやアドバイスを自由に書ける欄です。"
-                usage="おすすめの時間帯、駐車場・道の駅の情報、景観のポイントなどを詳しく書くと他のドライバーの参考になります。"
-              />
-            </div>
-            <textarea
-              id="route-description"
-              value={form.description}
-              onChange={(event) =>
-                updateField('description', event.target.value)
-              }
-            />
-          </div>
-
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-main-prefecture">メイン都道府県（必須）</label>
-              <HelpTip
-                title="メイン都道府県（必須）"
-                description="このドライブコースの中心となる都道府県を1つ指定します。"
-                usage="プルダウンから選択してください。選択した都道府県の日本地図カウントに反映され、下の「サブ都道府県」も選択できるようになります。"
-              />
-            </div>
-            <PrefectureSelect
-              id="route-main-prefecture"
-              value={form.prefectureCode}
-              onChange={handleMainPrefectureChange}
-              required
-            />
-            <small>ドライブコースの中心となる都道府県を1つ選択してください。</small>
-          </div>
-
-          <div
-            className={`sub-pref-picker ${!hasMainPrefecture ? 'is-disabled' : ''}`}
-            aria-disabled={!hasMainPrefecture}
-          >
-            <div className="sub-pref-header">
-              <span className="sub-pref-label heading-with-help">
-                <span>サブ都道府県（任意・複数選択可）</span>
+            <div className="gmaps-url-top-section">
+              <div className="form-field-label-row">
+                <label htmlFor="route-gmaps-url">
+                  🗺️ GoogleマップのルートURL（任意）
+                </label>
                 <HelpTip
-                  title="サブ都道府県（任意・複数選択可）"
-                  description="県境をまたぐルートで、メイン以外に経由・関連する都道府県を追加登録できる項目です。"
-                  usage="先にメイン都道府県を選ぶとロックが解除されます。経由する都道府県にチェックを入れると、それらの県の検索や地図カウントにも表示されます。"
-                />
-              </span>
-              <div className="sub-pref-actions">
-                <span className="sub-pref-count">
-                  選択中: {form.subPrefectureCodes.length}件
-                </span>
-                {hasMainPrefecture && form.subPrefectureCodes.length > 0 && (
-                  <button
-                    type="button"
-                    className="sub-pref-clear-btn"
-                    onClick={() => updateField('subPrefectureCodes', [])}
-                  >
-                    選択をクリア
-                  </button>
-                )}
-              </div>
-            </div>
-            <p className="sub-pref-help">
-              県境をまたぐルートの場合、メイン以外に経由・関連する都道府県を複数選択できます（選択した都道府県の一覧検索にも表示されます）。
-            </p>
-            {!hasMainPrefecture && (
-              <p className="sub-pref-locked-notice" role="status">
-                ※先にメイン都道府県を選択してください
-              </p>
-            )}
-            <fieldset
-              className="sub-pref-fieldset"
-              disabled={!hasMainPrefecture}
-            >
-              <div
-                className={`sub-pref-grid ${!hasMainPrefecture ? 'is-disabled' : ''}`}
-                role="group"
-                aria-label="サブ都道府県（複数選択）"
-              >
-                {prefectures.map((prefecture) => {
-                  const codeStr = String(prefecture.code);
-                  const isMain = form.prefectureCode === codeStr;
-                  const isSelected = form.subPrefectureCodes.includes(codeStr);
-                  const isOptionDisabled = !hasMainPrefecture || isMain;
-                  return (
-                    <label
-                      key={prefecture.code}
-                      className={`sub-pref-option ${isSelected ? 'is-selected' : ''} ${
-                        isMain ? 'is-main' : ''
-                      } ${!hasMainPrefecture ? 'is-locked' : ''}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        disabled={isOptionDisabled}
-                        onChange={() => toggleSubPrefecture(codeStr)}
-                      />
-                      <span>{prefecture.name}</span>
-                      {isMain && <em className="sub-pref-main-tag">メイン</em>}
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-            {hasMainPrefecture && form.subPrefectureCodes.length > 0 && (
-              <p className="sub-pref-selected-names">
-                選択済み：
-                {form.subPrefectureCodes
-                  .map((code) => getPrefectureName(code))
-                  .join('・')}
-              </p>
-            )}
-          </div>
-
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-site-url">目的地のサイト（任意）</label>
-              <HelpTip
-                title="目的地のサイト（任意）"
-                description="立ち寄り先や観光スポット・道の駅などの公式WebサイトURLを登録できる欄です。"
-                usage="https:// から始まるURLを入力すると、投稿詳細画面からリンクで開けるようになります。"
-              />
-            </div>
-            <input
-              id="route-site-url"
-              type="url"
-              value={form.siteUrl}
-              onChange={(event) => updateField('siteUrl', event.target.value)}
-              placeholder="https://example.com"
-            />
-          </div>
-
-          <hr />
-
-          <div className="heading-with-help section-heading-with-help">
-            <h2>ルート設定</h2>
-            <HelpTip
-              title="ルート設定"
-              description="ドライブの出発地・経由スポット・目的地、およびGoogleマップの経路URLを登録するエリアです。"
-              usage="各地点の名称や住所を手入力するか、「📍 現在地を取得」「📮 郵便番号から住所を取得」、または下のGoogleマップURL欄からルート情報を自動反映できます。"
-            />
-          </div>
-          <div className="route-mode-panel">
-            <div className="point-box">
-              <div className="heading-with-help point-heading-with-help">
-                <h3>🚩 スタート地点</h3>
-                <HelpTip
-                  title="スタート地点"
-                  description="ドライブコースの出発地点名と住所を設定する欄です。"
-                  usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索で住所を自動入力できます。"
+                  title="GoogleマップのルートURL（任意）"
+                  description="Googleマップで作成したルートを共有し、下の出発地・経由地・到着地・住所・都道府県へ自動反映するためのURL欄です。"
+                  usage="Googleマップで経路やスポットを検索したブラウザのURLを貼り付け、「URLを使用（ルート情報を反映）」ボタンを押してください。"
                 />
               </div>
-              <input
-                type="text"
-                value={form.startLabel}
-                onChange={(event) => updateField('startLabel', event.target.value)}
-                placeholder="地点名（例: 東京駅丸の内口）"
-              />
-              <input
-                type="text"
-                value={form.startAddress}
-                onChange={(event) =>
-                  updateField('startAddress', event.target.value)
-                }
-                placeholder="住所（任意）"
-              />
-              <PointAddressAutofill
-                pointLabel="スタート地点"
-                onApplyAddress={(address, prefCode) =>
-                  applyFixedPointAddress('startAddress', address, prefCode)
-                }
-              />
-            </div>
-
-            <div className="manual-middle-section">
-              <div className="heading-with-help point-heading-with-help">
-                <h3>📍 中間地点（経由スポット）</h3>
-                <HelpTip
-                  title="中間地点（経由スポット）"
-                  description="途中で立ち寄りたい道の駅・展望台・景勝地などの経由地を登録する欄です。"
-                  usage="「＋ 中間地点を追加」で経由スポットをいくつでも追加できます。現在地や郵便番号からの住所取得にも対応しています。"
-                />
-              </div>
-              {form.middlePoints.map((point, index) => {
-                const pointKey = middlePointKeys[index] || `middle-fallback-${index}`;
-                return (
-                  <div className="point-box" key={pointKey}>
-                    <input
-                      type="text"
-                      value={point.label}
-                      onChange={(event) =>
-                        updateMiddlePoint(index, 'label', event.target.value)
-                      }
-                      placeholder="中間地点名（例: 道の駅・展望台）"
-                    />
-                    <input
-                      type="text"
-                      value={point.address}
-                      onChange={(event) =>
-                        updateMiddlePoint(index, 'address', event.target.value)
-                      }
-                      placeholder="住所（任意）"
-                    />
-                    <PointAddressAutofill
-                      pointLabel={`中間地点${index + 1}`}
-                      onApplyAddress={(address, prefCode) =>
-                        applyMiddlePointAddressByKey(pointKey, address, prefCode)
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="danger-button"
-                      onClick={() => removeMiddlePoint(index)}
-                    >
-                      削除
-                    </button>
-                  </div>
-                );
-              })}
-              <button
-                type="button"
-                className="add-middle-btn"
-                onClick={addMiddlePoint}
-              >
-                ＋ 中間地点を追加
-              </button>
-            </div>
-
-            <div className="point-box">
-              <div className="heading-with-help point-heading-with-help">
-                <h3>🏁 ゴール地点</h3>
-                <HelpTip
-                  title="ゴール地点"
-                  description="ドライブコースの終点（目的地）の名称と住所を設定する欄です。"
-                  usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索で住所を自動入力できます。"
-                />
-              </div>
-              <input
-                type="text"
-                value={form.goalLabel}
-                onChange={(event) => updateField('goalLabel', event.target.value)}
-                placeholder="地点名（例: 〇〇展望灯台）"
-              />
-              <input
-                type="text"
-                value={form.goalAddress}
-                onChange={(event) =>
-                  updateField('goalAddress', event.target.value)
-                }
-                placeholder="住所（任意）"
-              />
-              <PointAddressAutofill
-                pointLabel="ゴール地点"
-                onApplyAddress={(address, prefCode) =>
-                  applyFixedPointAddress('goalAddress', address, prefCode)
-                }
-              />
-            </div>
-
-            <div className="gmaps-url-section">
-              <div className="form-field">
-                <div className="form-field-label-row">
-                  <label htmlFor="route-gmaps-url">🗺️ GoogleマップのルートURL（任意）</label>
-                  <HelpTip
-                    title="GoogleマップのルートURL（任意）"
-                    description="Googleマップで作成したルートを共有し、詳細画面にリンク・埋め込み表示するためのURL欄です。"
-                    usage="Googleマップで経路検索したブラウザのURL（https://www.google.com/maps/dir/...）を貼り付けると、スタート・経由地・ゴールが上の欄へ自動反映されます。"
-                  />
-                </div>
+              <div className="gmaps-url-input-row">
                 <input
                   id="route-gmaps-url"
                   type="url"
                   maxLength={2048}
                   value={form.googleMapsUrl}
-                  onChange={(event) =>
-                    handleGoogleMapsUrlChange(event.target.value)
-                  }
-                  placeholder="https://www.google.com/maps/dir/スタート地点/ゴール地点/..."
+                  onChange={(event) => {
+                    setMapsApplyMessage('');
+                    setMapsApplyStatus(null);
+                    updateField('googleMapsUrl', event.target.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void handleUseGoogleMapsUrl();
+                    }
+                  }}
+                  placeholder="https://www.google.com/maps/dir/出発地/経由地/目的地/..."
                 />
-                <small>
-                  Googleマップでルートを検索し、ブラウザのURLまたは共有URLを貼り付けてください。標準の経路URLからはスタート・ゴールを自動で抽出して上欄に反映します。
-                </small>
+                <button
+                  type="button"
+                  className="gmaps-use-btn"
+                  onClick={() => void handleUseGoogleMapsUrl()}
+                  disabled={applyingMapsUrl}
+                >
+                  {applyingMapsUrl
+                    ? '解析・反映中...'
+                    : 'URLを使用（ルート情報を反映）'}
+                </button>
               </div>
+              <small className="gmaps-url-helper">
+                GoogleマップのルートURLや共有URLを貼り付けて「URLを使用（ルート情報を反映）」を押すと、下のルート記述欄・メイン住所・都道府県へ自動で反映されます。
+              </small>
+
+              {mapsApplyMessage && mapsApplyStatus && (
+                <p
+                  className={`gmaps-feedback-box is-${mapsApplyStatus}`}
+                  role={mapsApplyStatus === 'warning' ? 'alert' : 'status'}
+                >
+                  {mapsApplyMessage}
+                </p>
+              )}
 
               {form.googleMapsUrl.trim() && (
                 <div className="gmaps-parse-preview">
@@ -1152,134 +1323,482 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                       有効なGoogleマップのHTTPS URLを入力してください（google.co.jp/maps または maps.app.goo.gl）。
                     </p>
                   ) : parsedGoogleMaps.isShortenedUrl ? (
-                    <div className="gmaps-parse-notice">
-                      <p>
-                        短縮URL（maps.app.goo.gl）はブラウザ上でリンク先の地点名を直接読み取れないため、必要に応じて上欄にスタート・ゴールを手入力するか、ブラウザのアドレスバーの長いURL（https://www.google.com/maps/dir/...）を貼り付けてください。
-                      </p>
-                    </div>
+                    mapsApplyStatus !== 'notice' && (
+                      <div className="gmaps-parse-notice">
+                        <p>
+                          短縮URLの場合はブラウザで開いた後の長いURLを貼り付けるか、下の欄に直接入力してください。
+                        </p>
+                      </div>
+                    )
                   ) : parsedGoogleMaps.hasParsedRoute ? (
                     <div className="gmaps-parse-result">
                       <div className="gmaps-parse-title">
-                        URLからルート情報を抽出しました
+                        URLから検出されたルート情報
                       </div>
                       <div className="gmaps-parse-points">
                         <div className="gmaps-parse-point">
                           <span className="gmaps-parse-badge is-start">
-                            🚩 スタート
+                            🚩 出発地
                           </span>
                           <span>
-                            {form.startLabel || parsedGoogleMaps.start || '未指定'}
+                            {parsedGoogleMaps.start || '未指定'}
+                            {parsedGoogleMaps.startPoint?.address &&
+                            parsedGoogleMaps.startPoint.address !==
+                              parsedGoogleMaps.start
+                              ? `（${parsedGoogleMaps.startPoint.address}）`
+                              : ''}
                           </span>
                         </div>
-                        {parsedGoogleMaps.waypoints.length > 0 && (
+                        {parsedGoogleMaps.waypointPoints.length > 0 && (
                           <div className="gmaps-parse-point">
                             <span className="gmaps-parse-badge is-middle">
                               📍 経由地
                             </span>
-                            <span>{parsedGoogleMaps.waypoints.join(' → ')}</span>
+                            <span>
+                              {parsedGoogleMaps.waypointPoints
+                                .map((wp) =>
+                                  wp.address && wp.address !== wp.label
+                                    ? `${wp.label}（${wp.address}）`
+                                    : wp.label,
+                                )
+                                .join(' → ')}
+                            </span>
                           </div>
                         )}
                         <div className="gmaps-parse-point">
                           <span className="gmaps-parse-badge is-goal">
-                            🏁 ゴール
+                            🏁 到着地
                           </span>
                           <span>
-                            {form.goalLabel || parsedGoogleMaps.goal || '未指定'}
+                            {parsedGoogleMaps.goal || '未指定'}
+                            {parsedGoogleMaps.goalPoint?.address &&
+                            parsedGoogleMaps.goalPoint.address !==
+                              parsedGoogleMaps.goal
+                              ? `（${parsedGoogleMaps.goalPoint.address}）`
+                              : ''}
                           </span>
                         </div>
                       </div>
-                      <p className="gmaps-parse-hint">
-                        ※抽出した地点名は上の各入力欄に反映されています（そのまま編集できます）。
-                      </p>
+                      {mapsApplyStatus !== 'success' && (
+                        <p className="gmaps-parse-hint">
+                          ※「URLを使用（ルート情報を反映）」ボタンを押すと、下の入力欄に反映されます。
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className="gmaps-parse-warning">
-                      URLからスタート/ゴールを自動判別できませんでした。上欄のスタート・中間・ゴール地点から直接入力できます。
+                      URLから地点名を直接判別できませんでした。「URLを使用（ルート情報を反映）」で座標から住所を取得するか、下の欄に直接入力してください。
                     </p>
                   )}
                 </div>
               )}
             </div>
-          </div>
 
-          <hr />
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-title">タイトル（必須）</label>
+                <HelpTip
+                  title="タイトル（必須）"
+                  description="投稿一覧や日本地図の人気カードに表示されるドライブコースの名前です（100文字以内）。"
+                  usage="「海沿いサンセットロード」のように、走る場所や魅力が伝わるタイトルを入力してください。"
+                />
+              </div>
+              <input
+                id="route-title"
+                type="text"
+                maxLength={100}
+                value={form.title}
+                onChange={(event) => updateField('title', event.target.value)}
+                required
+              />
+            </div>
 
-          <div className="heading-with-help section-heading-with-help">
-            <h2>写真</h2>
-            <HelpTip
-              title="写真（最大10枚）"
-              description="ドライブ中に撮影した風景や愛車の写真（JPG・PNG・WebP形式）を最大10枚までアップロードできます。1枚目の写真が投稿一覧や日本地図カードのサムネイル（代表写真）になります。"
-              usage="複数枚をまとめて選ぶことも、追加で選び足すことも可能です（合計10枚まで）。削除したい写真はプレビュー右上の「×」ボタンで取り消せます。"
-            />
-          </div>
-          <p className="photo-section-note">
-            ※1枚目の写真が投稿一覧や地図カードのサムネイルになります（JPG・PNG・WebP形式／最大10枚まで）。
-          </p>
-          {(visibleExistingPhotos.length > 0 || filePreviews.length > 0) && (
-            <div className="existing-photos">
-              {visibleExistingPhotos.map((photo) => (
-                <div key={photo.id} className="photo-delete-card">
-                  <button
-                    type="button"
-                    className="photo-delete-button"
-                    onClick={() =>
-                      setDeletePhotoIds([...deletePhotoIds, photo.id])
-                    }
-                    aria-label="登録済み写真を削除"
-                  >
-                    ×
-                  </button>
-                  <img
-                    src={getPublicPhotoUrl(
-                      photo.thumb_path || photo.storage_path,
-                    )}
-                    alt=""
-                    loading="lazy"
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-summary">概要（任意）</label>
+                <HelpTip
+                  title="概要（任意）"
+                  description="一覧カードに短く表示されるキャッチコピー・一言まとめです（255文字以内）。"
+                  usage="「海沿いを走る約40kmの爽快コース」など、コースの特徴を1〜2行で入力できます。"
+                />
+              </div>
+              <input
+                id="route-summary"
+                type="text"
+                maxLength={255}
+                value={form.summary}
+                onChange={(event) => updateField('summary', event.target.value)}
+              />
+            </div>
+
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-description">説明（任意）</label>
+                <HelpTip
+                  title="説明（任意）"
+                  description="投稿詳細ページに表示されるコースの見どころやアドバイスを自由に書ける欄です。"
+                  usage="おすすめの時間帯、駐車場・道の駅の情報、景観のポイントなどを詳しく書くと他のドライバーの参考になります。"
+                />
+              </div>
+              <textarea
+                id="route-description"
+                value={form.description}
+                onChange={(event) =>
+                  updateField('description', event.target.value)
+                }
+              />
+            </div>
+
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-main-prefecture">メイン都道府県（必須）</label>
+                <HelpTip
+                  title="メイン都道府県（必須）"
+                  description="このドライブコースの中心となる都道府県を1つ指定します。"
+                  usage="プルダウンから選択してください。上の「URLを使用」ボタンから自動判定された都道府県もここから確認・変更できます。"
+                />
+              </div>
+              <PrefectureSelect
+                id="route-main-prefecture"
+                value={form.prefectureCode}
+                onChange={handleMainPrefectureChange}
+                required
+              />
+              <small>ドライブコースの中心となる都道府県を1つ選択してください。</small>
+            </div>
+
+            <div
+              className={`sub-pref-picker ${!hasMainPrefecture ? 'is-disabled' : ''}`}
+              aria-disabled={!hasMainPrefecture}
+            >
+              <div className="sub-pref-header">
+                <span className="sub-pref-label heading-with-help">
+                  <span>サブ都道府県（任意・複数選択可）</span>
+                  <HelpTip
+                    title="サブ都道府県（任意・複数選択可）"
+                    description="県境をまたぐルートで、メイン以外に経由・関連する都道府県を追加登録できる項目です。"
+                    usage="先にメイン都道府県を選ぶとロックが解除されます。経由する都道府県にチェックを入れると、それらの県の検索や地図カウントにも表示されます。"
+                  />
+                </span>
+                <div className="sub-pref-actions">
+                  <span className="sub-pref-count">
+                    選択中: {form.subPrefectureCodes.length}件
+                  </span>
+                  {hasMainPrefecture && form.subPrefectureCodes.length > 0 && (
+                    <button
+                      type="button"
+                      className="sub-pref-clear-btn"
+                      onClick={() => updateField('subPrefectureCodes', [])}
+                    >
+                      選択をクリア
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="sub-pref-help">
+                県境をまたぐルートの場合、メイン以外に経由・関連する都道府県を複数選択できます（選択した都道府県の一覧検索にも表示されます）。
+              </p>
+              {!hasMainPrefecture && (
+                <p className="sub-pref-locked-notice" role="status">
+                  ※先にメイン都道府県を選択してください
+                </p>
+              )}
+              <fieldset
+                className="sub-pref-fieldset"
+                disabled={!hasMainPrefecture}
+              >
+                <div
+                  className={`sub-pref-grid ${!hasMainPrefecture ? 'is-disabled' : ''}`}
+                  role="group"
+                  aria-label="サブ都道府県（複数選択）"
+                >
+                  {prefectures.map((prefecture) => {
+                    const codeStr = String(prefecture.code);
+                    const isMain = form.prefectureCode === codeStr;
+                    const isSelected = form.subPrefectureCodes.includes(codeStr);
+                    const isOptionDisabled = !hasMainPrefecture || isMain;
+                    return (
+                      <label
+                        key={prefecture.code}
+                        className={`sub-pref-option ${isSelected ? 'is-selected' : ''} ${
+                          isMain ? 'is-main' : ''
+                        } ${!hasMainPrefecture ? 'is-locked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={isOptionDisabled}
+                          onChange={() => toggleSubPrefecture(codeStr)}
+                        />
+                        <span>{prefecture.name}</span>
+                        {isMain && <em className="sub-pref-main-tag">メイン</em>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              {hasMainPrefecture && form.subPrefectureCodes.length > 0 && (
+                <p className="sub-pref-selected-names">
+                  選択済み：
+                  {form.subPrefectureCodes
+                    .map((code) => getPrefectureName(code))
+                    .join('・')}
+                </p>
+              )}
+            </div>
+
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-address">メイン住所・エリア（任意）</label>
+                <HelpTip
+                  title="メイン住所・エリア（任意）"
+                  description="投稿詳細ページの「情報」欄に表示される代表住所・エリア名です。"
+                  usage="上の「URLを使用（ルート情報を反映）」ボタンを押すとGoogleマップURLから自動入力されます。そのまま手動で修正することもできます。"
+                />
+              </div>
+              <input
+                id="route-address"
+                type="text"
+                maxLength={255}
+                value={form.address}
+                onChange={(event) => updateField('address', event.target.value)}
+                placeholder="例: 神奈川県藤沢市江の島２丁目"
+              />
+            </div>
+
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-site-url">目的地のサイト（任意）</label>
+                <HelpTip
+                  title="目的地のサイト（任意）"
+                  description="立ち寄り先や観光スポット・道の駅などの公式WebサイトURLを登録できる欄です。"
+                  usage="https:// から始まるURLを入力すると、投稿詳細画面からリンクで開けるようになります。"
+                />
+              </div>
+              <input
+                id="route-site-url"
+                type="url"
+                value={form.siteUrl}
+                onChange={(event) => updateField('siteUrl', event.target.value)}
+                placeholder="https://example.com"
+              />
+            </div>
+
+            <hr />
+
+            <div className="heading-with-help section-heading-with-help">
+              <h2>ルート設定</h2>
+              <HelpTip
+                title="ルート設定"
+                description="ドライブの出発地・経由スポット・到着地の名称と住所を登録するエリアです。"
+                usage="一番上のGoogleマップURL欄から自動反映するか、各地点の名称や住所を手入力・「📍 現在地を取得」「📮 郵便番号から住所を取得」で設定できます。"
+              />
+            </div>
+            <div className="route-mode-panel">
+              <div className="point-box">
+                <div className="heading-with-help point-heading-with-help">
+                  <h3>🚩 スタート地点（出発地）</h3>
+                  <HelpTip
+                    title="スタート地点（出発地）"
+                    description="ドライブコースの出発地点名と住所を設定する欄です。"
+                    usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索、または上のGoogleマップURLから自動反映できます。"
                   />
                 </div>
-              ))}
+                <input
+                  type="text"
+                  value={form.startLabel}
+                  onChange={(event) => updateField('startLabel', event.target.value)}
+                  placeholder="地点名（例: 東京駅丸の内口）"
+                />
+                <input
+                  type="text"
+                  value={form.startAddress}
+                  onChange={(event) =>
+                    updateField('startAddress', event.target.value)
+                  }
+                  placeholder="住所（任意）"
+                />
+                <PointAddressAutofill
+                  pointLabel="スタート地点"
+                  onApplyAddress={(address, prefCode) =>
+                    applyFixedPointAddress('startAddress', address, prefCode)
+                  }
+                />
+              </div>
 
-              {filePreviews.map((preview, index) => (
-                <div key={preview.key} className="photo-delete-card is-new">
-                  <button
-                    type="button"
-                    className="photo-delete-button"
-                    onClick={() => handleRemoveNewFile(index)}
-                    aria-label={`${preview.name} を削除`}
-                  >
-                    ×
-                  </button>
-                  <img src={preview.url} alt={preview.name} />
+              <div className="manual-middle-section">
+                <div className="heading-with-help point-heading-with-help">
+                  <h3>📍 中間地点（経由スポット）</h3>
+                  <HelpTip
+                    title="中間地点（経由スポット）"
+                    description="途中で立ち寄りたい道の駅・展望台・景勝地などの経由地を登録する欄です。"
+                    usage="「＋ 中間地点を追加」で経由スポットをいくつでも追加できます。現在地や郵便番号からの住所取得にも対応しています。"
+                  />
                 </div>
-              ))}
-            </div>
-          )}
+                {form.middlePoints.map((point, index) => {
+                  const pointKey =
+                    middlePointKeys[index] || `middle-fallback-${index}`;
+                  return (
+                    <div className="point-box" key={pointKey}>
+                      <input
+                        type="text"
+                        value={point.label}
+                        onChange={(event) =>
+                          updateMiddlePoint(index, 'label', event.target.value)
+                        }
+                        placeholder="中間地点名（例: 道の駅・展望台）"
+                      />
+                      <input
+                        type="text"
+                        value={point.address}
+                        onChange={(event) =>
+                          updateMiddlePoint(index, 'address', event.target.value)
+                        }
+                        placeholder="住所（任意）"
+                      />
+                      <PointAddressAutofill
+                        pointLabel={`中間地点${index + 1}`}
+                        onApplyAddress={(address, prefCode) =>
+                          applyMiddlePointAddressByKey(pointKey, address, prefCode)
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="danger-button"
+                        onClick={() => removeMiddlePoint(index)}
+                      >
+                        削除
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="add-middle-btn"
+                  onClick={addMiddlePoint}
+                >
+                  ＋ 中間地点を追加
+                </button>
+              </div>
 
-          <div className="form-field">
-            <div className="form-field-label-row">
-              <label htmlFor="route-photos">写真を追加（最大10枚）</label>
+              <div className="point-box">
+                <div className="heading-with-help point-heading-with-help">
+                  <h3>🏁 ゴール地点（到着地）</h3>
+                  <HelpTip
+                    title="ゴール地点（到着地）"
+                    description="ドライブコースの終点（目的地）の名称と住所を設定する欄です。"
+                    usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索、または上のGoogleマップURLから自動反映できます。"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={form.goalLabel}
+                  onChange={(event) => updateField('goalLabel', event.target.value)}
+                  placeholder="地点名（例: 〇〇展望灯台）"
+                />
+                <input
+                  type="text"
+                  value={form.goalAddress}
+                  onChange={(event) =>
+                    updateField('goalAddress', event.target.value)
+                  }
+                  placeholder="住所（任意）"
+                />
+                <PointAddressAutofill
+                  pointLabel="ゴール地点"
+                  onApplyAddress={(address, prefCode) =>
+                    applyFixedPointAddress('goalAddress', address, prefCode)
+                  }
+                />
+              </div>
             </div>
-            <input
-              id="route-photos"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              onChange={(event) => {
-                const picked = Array.from(event.target.files || []);
-                if (picked.length > 0) {
-                  setFiles((current) => [...current, ...picked]);
-                }
-                event.target.value = '';
-              }}
-            />
-            <small>現在の保存予定: {remainingPhotoCount} / 10枚</small>
-          </div>
 
-          <div className="form-submit-row">
-            <button type="submit" disabled={submitting}>
-              {submitting ? '保存中...' : isEditMode ? '更新する' : '投稿する'}
-            </button>
-          </div>
+            <hr />
+
+            <div className="heading-with-help section-heading-with-help">
+              <h2>写真</h2>
+              <HelpTip
+                title="写真（最大10枚）"
+                description="ドライブ中に撮影した風景や愛車の写真（JPG・PNG・WebP形式）を最大10枚までアップロードできます。1枚目の写真が投稿一覧や日本地図カードのサムネイル（代表写真）になります。"
+                usage="複数枚をまとめて選ぶことも、追加で選び足すことも可能です（合計10枚まで）。削除したい写真はプレビュー右上の「×」ボタンで取り消せます。"
+              />
+            </div>
+            <p className="photo-section-note">
+              ※1枚目の写真が投稿一覧や地図カードのサムネイルになります（JPG・PNG・WebP形式／最大10枚まで）。
+            </p>
+            {(visibleExistingPhotos.length > 0 || filePreviews.length > 0) && (
+              <div className="existing-photos">
+                {visibleExistingPhotos.map((photo) => (
+                  <div key={photo.id} className="photo-delete-card">
+                    <button
+                      type="button"
+                      className="photo-delete-button"
+                      onClick={() =>
+                        setDeletePhotoIds([...deletePhotoIds, photo.id])
+                      }
+                      aria-label="登録済み写真を削除"
+                    >
+                      ×
+                    </button>
+                    <img
+                      src={getPublicPhotoUrl(
+                        photo.thumb_path || photo.storage_path,
+                      )}
+                      alt=""
+                      loading="lazy"
+                    />
+                  </div>
+                ))}
+
+                {filePreviews.map((preview, index) => (
+                  <div key={preview.key} className="photo-delete-card is-new">
+                    <button
+                      type="button"
+                      className="photo-delete-button"
+                      onClick={() => handleRemoveNewFile(index)}
+                      aria-label={`${preview.name} を削除`}
+                    >
+                      ×
+                    </button>
+                    <img src={preview.url} alt={preview.name} />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="form-field">
+              <div className="form-field-label-row">
+                <label htmlFor="route-photos">写真を追加（最大10枚）</label>
+              </div>
+              <input
+                id="route-photos"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={(event) => {
+                  const picked = Array.from(event.target.files || []);
+                  if (picked.length > 0) {
+                    setFiles((current) => [...current, ...picked]);
+                  }
+                  event.target.value = '';
+                }}
+              />
+              <small>現在の保存予定: {remainingPhotoCount} / 10枚</small>
+            </div>
+
+            <div className="form-submit-row">
+              <button type="submit" disabled={submitting}>
+                {submitting ? '保存中...' : isEditMode ? '更新する' : '投稿する'}
+              </button>
+              <button
+                type="button"
+                className="clear-form-btn"
+                onClick={handleClearForm}
+                disabled={submitting}
+              >
+                入力内容をクリア
+              </button>
+            </div>
           </form>
         </section>
       </div>
