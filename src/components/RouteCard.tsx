@@ -1,4 +1,8 @@
 import ProfileAvatar from './ProfileAvatar';
+import {
+  buildGoogleMapsDirectionsUrl,
+  getSafeGoogleMapsUrl,
+} from '../utils/googleMaps';
 import { getPrefectureName } from '../utils/prefectures';
 import { likeCount, routeThumbnail } from '../utils/routeData';
 import { Link } from '../utils/navigation';
@@ -9,6 +13,9 @@ export default function RouteCard({ route }: { route: RouteListItem }) {
   const subPrefectures = (route.route_prefectures || []).filter(
     (pref) => !pref.is_main && pref.prefecture_code !== route.prefecture_code,
   );
+  const mapsUrl =
+    getSafeGoogleMapsUrl(route.google_maps_url) ||
+    buildGoogleMapsDirectionsUrl(route);
 
   return (
     <article className="route-card">
@@ -48,6 +55,24 @@ export default function RouteCard({ route }: { route: RouteListItem }) {
         <p className="summary">
           {route.summary || '概要は未入力です。'}
         </p>
+        <div className="route-card-actions">
+          <Link
+            href={`/routes/${route.id}`}
+            className="route-card-action-btn is-detail"
+          >
+            詳細を見る
+          </Link>
+          {mapsUrl && (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="route-card-action-btn is-maps"
+            >
+              🗺️ 登録地点を表示
+            </a>
+          )}
+        </div>
       </div>
     </article>
   );

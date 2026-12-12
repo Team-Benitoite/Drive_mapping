@@ -6,6 +6,9 @@ const DIRECTIONS_URL = 'https://www.google.com/maps/dir/';
 const EMBED_DIRECTIONS_URL =
   'https://www.google.com/maps/embed/v1/directions';
 
+export const GOOGLE_MAPS_AUTO_START_LABEL = 'Googleマップ指定のスタート地点';
+export const GOOGLE_MAPS_AUTO_GOAL_LABEL = 'Googleマップ指定のゴール地点';
+
 interface DirectionsParts {
   origin: string;
   destination: string;
@@ -34,8 +37,20 @@ export interface ParsedGoogleMapsRoute {
   detectedSubPrefectureCodes: string[];
 }
 
+export function isAutoPlaceholderPointLabel(value: string | null | undefined): boolean {
+  const trimmed = String(value || '').trim();
+  return (
+    trimmed === GOOGLE_MAPS_AUTO_START_LABEL ||
+    trimmed === GOOGLE_MAPS_AUTO_GOAL_LABEL
+  );
+}
+
 function pointLocation(point: RouteLocationPoint): string {
-  return String(point?.address || point?.label || '').trim();
+  const address = String(point?.address || '').trim();
+  if (address) return address;
+  const label = String(point?.label || '').trim();
+  if (!label || isAutoPlaceholderPointLabel(label)) return '';
+  return label;
 }
 
 export function getRouteLocations(
@@ -149,6 +164,12 @@ export function normalizeGoogleMapsUrlInput(
     const embeddedMatch = candidate.match(/https?:\/\/[^\s<>"']+/i);
     if (embeddedMatch) {
       candidate = embeddedMatch[0].replace(/[。、」】）)]+$/, '');
+    } else if (
+      /^(?:maps\.app\.goo\.gl|app\.goo\.gl|goo\.gl\/maps|g\.co\/maps|(?:www\.|maps\.)?google\.[a-z]{2,}(?:\.[a-z]{2,})?\/maps|maps\.google\.[a-z]{2,}(?:\.[a-z]{2,})?)/i.test(
+        candidate,
+      )
+    ) {
+      candidate = `https://${candidate.replace(/^\/+/, '')}`;
     }
   }
 

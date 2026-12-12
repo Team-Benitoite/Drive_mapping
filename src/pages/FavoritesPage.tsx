@@ -29,6 +29,7 @@ export default function FavoritesPage() {
             routes(
               *,
               route_prefectures(prefecture_code, is_main),
+              route_points(label, address, sort_order),
               route_photos(storage_path, thumb_path, sort_order),
               route_likes(user_id)
             )

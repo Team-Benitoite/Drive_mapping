@@ -28,9 +28,22 @@ export default function RouteShowPage({ id }: { id: number }) {
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [activeSlide, setActiveSlide] = useState(0);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const notice = window.sessionStorage.getItem('dm_route_saved_notice');
+      if (notice) {
+        setSavedNotice(notice);
+        window.sessionStorage.removeItem('dm_route_saved_notice');
+      }
+    } catch {
+      // ストレージ制限時は無視
+    }
+  }, [id]);
 
   const owner = useMemo(() => isOwner(route, user), [route, user]);
   const liked = useMemo(
@@ -240,6 +253,7 @@ export default function RouteShowPage({ id }: { id: number }) {
       .map((prefecture) => getPrefectureName(prefecture.prefecture_code)) || [];
   const googleMapsDirectionsUrl = buildGoogleMapsDirectionsUrl(route);
   const googleMapsSharedUrl = getSafeGoogleMapsUrl(route.google_maps_url);
+  const primaryMapsUrl = googleMapsSharedUrl || googleMapsDirectionsUrl;
   const googleMapsEmbedUrl = buildGoogleMapsEmbedUrl(
     route,
     googleMapsApiKey,
@@ -251,6 +265,11 @@ export default function RouteShowPage({ id }: { id: number }) {
 
   return (
     <article className="route-detail-page">
+      {savedNotice && (
+        <p className="success" role="status">
+          {savedNotice}
+        </p>
+      )}
       <div className="detail-header">
         <div className="detail-title-block">
           <div className="heading-with-help">
@@ -471,7 +490,7 @@ export default function RouteShowPage({ id }: { id: number }) {
             )}
           </section>
 
-          {(googleMapsDirectionsUrl || googleMapsSharedUrl) && (
+          {primaryMapsUrl && (
             <section className="panel google-maps-panel">
               <div className="google-maps-heading">
                 <div>
@@ -479,35 +498,35 @@ export default function RouteShowPage({ id }: { id: number }) {
                     <h2 className="google-maps-title">Google Maps経路</h2>
                     <HelpTip
                       title="Google Maps経路"
-                      description="登録された地点情報や共有URLから、実際の地図ルートを開くためのエリアです。"
-                      usage="「登録地点から経路を開く」または「保存した共有経路を開く」ボタンを押すと、別タブでGoogleマップの経路案内が開きます。"
+                      description="保存されたGoogleマップURL（短縮URL含む）や登録された地点情報から、実際の地図ルートを開くためのエリアです。"
+                      usage="「登録地点を表示」ボタンを押すと、別タブでGoogleマップが開きます。"
                     />
                   </div>
                   <p className="meta">
-                    登録地点または保存された共有URLから経路を確認できます。
+                    保存されたGoogleマップURLまたは登録地点からルートを確認できます。
                   </p>
                 </div>
                 <div className="actions">
-                  {googleMapsDirectionsUrl && (
-                    <a
-                      href={googleMapsDirectionsUrl}
-                      className="button"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      登録地点から経路を開く
-                    </a>
-                  )}
-                  {googleMapsSharedUrl && (
-                    <a
-                      href={googleMapsSharedUrl}
-                      className="button secondary"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      保存した共有経路を開く
-                    </a>
-                  )}
+                  <a
+                    href={primaryMapsUrl}
+                    className="button"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    登録地点を表示
+                  </a>
+                  {googleMapsSharedUrl &&
+                    googleMapsDirectionsUrl &&
+                    googleMapsDirectionsUrl !== googleMapsSharedUrl && (
+                      <a
+                        href={googleMapsDirectionsUrl}
+                        className="button secondary"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        登録地点から経路を開く
+                      </a>
+                    )}
                 </div>
               </div>
 

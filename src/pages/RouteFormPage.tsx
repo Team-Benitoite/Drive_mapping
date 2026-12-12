@@ -12,6 +12,8 @@ import PrefectureSelect from '../components/PrefectureSelect';
 import { useAuth } from '../contexts/AuthContext';
 import { storageBucket, supabase } from '../lib/supabase';
 import {
+  GOOGLE_MAPS_AUTO_GOAL_LABEL,
+  GOOGLE_MAPS_AUTO_START_LABEL,
   isGoogleMapsUrl,
   normalizeGoogleMapsUrlInput,
   parseCoordinateText,
@@ -617,7 +619,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     if (!rawInput) {
       setMapsApplyStatus('warning');
       setMapsApplyMessage(
-        'GoogleマップのURLを入力してから「URLを使用（ルート情報を反映）」ボタンを押してください。',
+        'GoogleマップのURLを入力してから「使用する（ルート情報を反映）」ボタンを押してください。',
       );
       return;
     }
@@ -632,14 +634,23 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     }
 
     if (parsed.isShortenedUrl) {
-      if (normalizedUrl !== form.googleMapsUrl) {
-        isDirtyRef.current = true;
-        setDraftNotice('');
-        setForm((current) => ({ ...current, googleMapsUrl: normalizedUrl }));
-      }
+      isDirtyRef.current = true;
+      setDraftNotice('');
+      setForm((current) => ({
+        ...current,
+        googleMapsUrl: normalizedUrl,
+        startLabel:
+          current.startLabel.trim() || current.startAddress.trim()
+            ? current.startLabel
+            : GOOGLE_MAPS_AUTO_START_LABEL,
+        goalLabel:
+          current.goalLabel.trim() || current.goalAddress.trim()
+            ? current.goalLabel
+            : GOOGLE_MAPS_AUTO_GOAL_LABEL,
+      }));
       setMapsApplyStatus('success');
       setMapsApplyMessage(
-        '短縮URLをルートのGoogleマップリンクとして設定しました。スタート地点とゴール地点の名称・住所を入力してください。',
+        'ルートURLを反映し、スタート地点・ゴール地点に設定しました。この内容で保存・投稿できます。',
       );
       return;
     }
@@ -767,8 +778,23 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
       }
 
       setMapsApplyStatus('success');
+      const hasResolvedStart = Boolean(
+        parsed.startPoint?.label ||
+          parsed.startPoint?.address ||
+          formRef.current.startLabel.trim() ||
+          formRef.current.startAddress.trim(),
+      );
+      const hasResolvedGoal = Boolean(
+        parsed.goalPoint?.label ||
+          parsed.goalPoint?.address ||
+          resolvedAddress ||
+          formRef.current.goalLabel.trim() ||
+          formRef.current.goalAddress.trim(),
+      );
       setMapsApplyMessage(
-        'URLからルート情報と住所を反映しました。内容を確認・修正してください。',
+        hasResolvedStart && hasResolvedGoal
+          ? 'ルートURLを反映し、スタート地点・ゴール地点に設定しました。この内容で保存・投稿できます。'
+          : 'URLからルート情報を反映しました。未入力のスタート地点・ゴール地点がある場合は下の欄から入力してください。',
       );
     } finally {
       setApplyingMapsUrl(false);
@@ -1218,6 +1244,17 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
       clearDraftPayload(isEditMode, id);
       setHasSavedDraft(false);
 
+      try {
+        window.sessionStorage.setItem(
+          'dm_route_saved_notice',
+          normalizedMapsUrl
+            ? 'ルートURLを反映し、スタート地点・ゴール地点に設定した内容で保存・投稿しました。'
+            : '投稿を保存しました。',
+        );
+      } catch {
+        // ストレージ制限時は無視
+      }
+
       navigate(`/routes/${routeId}`);
     } catch (submitError) {
       setError(getErrorMessage(submitError, '保存に失敗しました。'));
@@ -1290,8 +1327,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 </label>
                 <HelpTip
                   title="GoogleマップのルートURL（任意）"
-                  description="Googleマップで作成したルートを共有し、下の出発地・経由地・到着地・住所・都道府県へ自動反映するためのURL欄です。"
-                  usage="Googleマップで経路やスポットを検索したブラウザのURLを貼り付け、「URLを使用（ルート情報を反映）」ボタンを押してください。"
+                  description="Googleマップで作成したルートを共有し、リンク設定と下のスタート地点・中間地点・ゴール地点・住所・都道府県へ自動反映するためのURL欄です。"
+                  usage="GoogleマップのルートURLや短縮URL（maps.app.goo.gl 等）を貼り付け、「使用する（ルート情報を反映）」ボタンを押してください。"
                 />
               </div>
               <div className="gmaps-url-input-row">
@@ -1322,11 +1359,11 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 >
                   {applyingMapsUrl
                     ? '解析・反映中...'
-                    : 'URLを使用（ルート情報を反映）'}
+                    : '使用する（ルート情報を反映）'}
                 </button>
               </div>
               <small className="gmaps-url-helper">
-                GoogleマップのルートURLや短縮共有URL（maps.app.goo.gl / goo.gl/maps）を貼り付けて「URLを使用（ルート情報を反映）」を押すと、リンク設定やルート情報の反映が行われます。
+                ※ GoogleマップのURLを入力して「使用する（ルート情報を反映）」を押すと、ルートリンクが設定され、スタート地点・ゴール地点へ自動反映されます（短縮URLにも対応しています。反映後に地点名を自由に編集することも可能です）。
               </small>
 
               {mapsApplyMessage && mapsApplyStatus && (
@@ -1603,10 +1640,13 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
               <h2>ルート設定</h2>
               <HelpTip
                 title="ルート設定"
-                description="ドライブの出発地・経由スポット・到着地の名称と住所を登録するエリアです。"
-                usage="一番上のGoogleマップURL欄から自動反映するか、各地点の名称や住所を手入力・「📍 現在地を取得」「📮 郵便番号から住所を取得」で設定できます。"
+                description="ドライブのスタート地点・中間地点（経由スポット）・ゴール地点の名称と住所を登録するエリアです。"
+                usage="一番上のGoogleマップURL欄で「使用する（ルート情報を反映）」を押すと自動反映されます。各地点の名称や住所を手入力・「📍 現在地を取得」「📮 郵便番号から住所を取得」で設定・編集することもできます。"
               />
             </div>
+            <p className="route-settings-note">
+              ※ GoogleマップのURLを入力して「使用する（ルート情報を反映）」を押すと、ルートリンクが設定され、スタート地点・ゴール地点へ自動反映されます（短縮URLにも対応しています。反映後に地点名を自由に編集することも可能です）。
+            </p>
             <div className="route-mode-panel">
               <div
                 className={`point-box ${
@@ -1614,11 +1654,10 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 }`}
               >
                 <div className="heading-with-help point-heading-with-help">
-                  <h3>🚩 スタート地点（出発地）</h3>
-                  <span className="required-badge">必須</span>
+                  <h3>🚩 スタート地点（必須）</h3>
                   <HelpTip
-                    title="スタート地点（出発地・必須）"
-                    description="ドライブコースの出発地点名と住所を設定する必須項目です（地点名または住所のどちらか一方以上を入力してください）。"
+                    title="スタート地点（必須）"
+                    description="ドライブコースのスタート地点名と住所を設定する必須項目です（地点名または住所のどちらか一方以上を入力してください）。"
                     usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索、または上のGoogleマップURLから自動反映できます。"
                   />
                 </div>
@@ -1710,11 +1749,10 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 }`}
               >
                 <div className="heading-with-help point-heading-with-help">
-                  <h3>🏁 ゴール地点（到着地）</h3>
-                  <span className="required-badge">必須</span>
+                  <h3>🏁 ゴール地点（必須）</h3>
                   <HelpTip
-                    title="ゴール地点（到着地・必須）"
-                    description="ドライブコースの終点（目的地）の名称と住所を設定する必須項目です（地点名または住所のどちらか一方以上を入力してください）。"
+                    title="ゴール地点（必須）"
+                    description="ドライブコースのゴール地点の名称と住所を設定する必須項目です（地点名または住所のどちらか一方以上を入力してください）。"
                     usage="地点名と住所を入力するか、「📍 現在地を取得」／郵便番号検索、または上のGoogleマップURLから自動反映できます。"
                   />
                 </div>
