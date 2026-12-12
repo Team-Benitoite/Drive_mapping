@@ -113,30 +113,72 @@ export function buildGoogleMapsEmbedUrl(
   return `${EMBED_DIRECTIONS_URL}?${params.toString()}`;
 }
 
+function isKnownGoogleMapsHost(url: URL): boolean {
+  const hostname = url.hostname.toLowerCase();
+  if (hostname === 'maps.app.goo.gl' || hostname === 'app.goo.gl') {
+    return true;
+  }
+  if (hostname === 'goo.gl' || hostname === 'g.co') {
+    return url.pathname.startsWith('/maps');
+  }
+  const googleDomain =
+    /(^|\.)google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(hostname);
+  if (!googleDomain) return false;
+
+  return hostname.startsWith('maps.google.') || url.pathname.startsWith('/maps');
+}
+
+function isShortenedGoogleMapsUrlObj(url: URL): boolean {
+  const hostname = url.hostname.toLowerCase();
+  return (
+    hostname === 'maps.app.goo.gl' ||
+    hostname === 'app.goo.gl' ||
+    ((hostname === 'goo.gl' || hostname === 'g.co') &&
+      url.pathname.startsWith('/maps'))
+  );
+}
+
+export function normalizeGoogleMapsUrlInput(
+  value: string | null | undefined,
+): string {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+
+  let candidate = trimmed;
+  if (!/^https?:\/\/\S+$/i.test(candidate)) {
+    const embeddedMatch = candidate.match(/https?:\/\/[^\s<>"']+/i);
+    if (embeddedMatch) {
+      candidate = embeddedMatch[0].replace(/[。、」】）)]+$/, '');
+    }
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' && isKnownGoogleMapsHost(parsed)) {
+      parsed.protocol = 'https:';
+      return parsed.toString();
+    }
+    return candidate;
+  } catch {
+    return candidate;
+  }
+}
+
 export function isGoogleMapsUrl(value: string | null | undefined): boolean {
-  const input = String(value || '').trim();
+  const input = normalizeGoogleMapsUrlInput(value);
   if (!input) return true;
 
   try {
     const url = new URL(input);
     if (url.protocol !== 'https:') return false;
-
-    const hostname = url.hostname.toLowerCase();
-    if (hostname === 'maps.app.goo.gl') return true;
-    if (hostname === 'goo.gl') return url.pathname.startsWith('/maps');
-
-    const googleDomain =
-      /(^|\.)google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(hostname);
-    if (!googleDomain) return false;
-
-    return hostname.startsWith('maps.google.') || url.pathname.startsWith('/maps');
+    return isKnownGoogleMapsHost(url);
   } catch {
     return false;
   }
 }
 
 export function getSafeGoogleMapsUrl(value: string | null | undefined): string {
-  const input = String(value || '').trim();
+  const input = normalizeGoogleMapsUrlInput(value);
   return input && isGoogleMapsUrl(input) ? input : '';
 }
 
@@ -330,17 +372,14 @@ export function parseGoogleMapsRouteUrl(
     detectedSubPrefectureCodes: [],
   };
 
-  const trimmed = String(rawUrl || '').trim();
+  const trimmed = normalizeGoogleMapsUrlInput(rawUrl);
   if (!trimmed || !isGoogleMapsUrl(trimmed)) {
     return emptyResult;
   }
 
   try {
     const url = new URL(trimmed);
-    const hostname = url.hostname.toLowerCase();
-    const isShortened =
-      hostname === 'maps.app.goo.gl' ||
-      (hostname === 'goo.gl' && url.pathname.startsWith('/maps'));
+    const isShortened = isShortenedGoogleMapsUrlObj(url);
 
     if (isShortened) {
       return {

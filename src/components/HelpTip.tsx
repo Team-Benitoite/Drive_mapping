@@ -163,7 +163,22 @@ export default function HelpTip({
         aria-controls={open ? tipId : undefined}
         onClick={handleToggle}
       >
-        ?
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M5.75 5.9C5.9 4.75 6.85 4 8.05 4C9.4 4 10.35 4.8 10.35 5.95C10.35 6.85 9.85 7.4 8.9 7.95C8.2 8.35 7.95 8.75 7.95 9.55V9.85"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="8" cy="12.5" r="1.2" fill="currentColor" />
+        </svg>
       </button>
 
       {open &&
@@ -191,7 +206,22 @@ export default function HelpTip({
             <div className="help-tip-header">
               <div className="help-tip-title-wrap">
                 <span className="help-tip-badge" aria-hidden="true">
-                  ?
+                  <svg
+                    width="11"
+                    height="11"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M5.75 5.9C5.9 4.75 6.85 4 8.05 4C9.4 4 10.35 4.8 10.35 5.95C10.35 6.85 9.85 7.4 8.9 7.95C8.2 8.35 7.95 8.75 7.95 9.55V9.85"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx="8" cy="12.5" r="1.2" fill="currentColor" />
+                  </svg>
                 </span>
                 <strong className="help-tip-title">{title}</strong>
               </div>
@@ -205,7 +235,20 @@ export default function HelpTip({
                 }}
                 aria-label="説明を閉じる"
               >
-                ×
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.25 4.25L11.75 11.75M11.75 4.25L4.25 11.75"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </div>
             <p className="help-tip-desc">{description}</p>

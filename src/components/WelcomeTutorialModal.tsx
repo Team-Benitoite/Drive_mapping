@@ -311,7 +311,20 @@ export default function WelcomeTutorialModal({
             aria-label="スキップして閉じる"
             title="スキップして閉じる"
           >
-            ×
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M4 4L12 12M12 4L4 12"
+                stroke="currentColor"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
         </div>
 

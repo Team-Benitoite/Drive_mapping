@@ -364,7 +364,21 @@ export default function RouteShowPage({ id }: { id: number }) {
                         }
                         aria-label="前の写真へ"
                       >
-                        ‹
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M14.5 5.5L8 12L14.5 18.5"
+                            stroke="currentColor"
+                            strokeWidth="2.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
                       </button>
                       <button
                         type="button"
@@ -374,7 +388,21 @@ export default function RouteShowPage({ id }: { id: number }) {
                         }
                         aria-label="次の写真へ"
                       >
-                        ›
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M9.5 5.5L16 12L9.5 18.5"
+                            stroke="currentColor"
+                            strokeWidth="2.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
                       </button>
                       <div className="carousel-counter" aria-live="polite">
                         {activeSlide + 1} / {photos.length}
@@ -547,7 +575,20 @@ export default function RouteShowPage({ id }: { id: number }) {
               onClick={() => setSelectedPhotoIndex(null)}
               aria-label="閉じる"
             >
-              ×
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4 4L12 12M12 4L4 12"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                />
+              </svg>
             </button>
             {photos.length > 1 && selectedPhotoIndex !== null && (
               <>
@@ -561,7 +602,21 @@ export default function RouteShowPage({ id }: { id: number }) {
                   }
                   aria-label="前の写真へ"
                 >
-                  ‹
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M14.5 5.5L8 12L14.5 18.5"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
                 <button
                   type="button"
@@ -571,7 +626,21 @@ export default function RouteShowPage({ id }: { id: number }) {
                   }
                   aria-label="次の写真へ"
                 >
-                  ›
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M9.5 5.5L16 12L9.5 18.5"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
               </>
             )}
