@@ -1057,6 +1057,7 @@ textarea:focus {
   bottom: 22px;
   left: 22px;
   z-index: 14;
+  max-width: calc(100% - 250px);
   background: #ffffff;
   border: 2.5px solid var(--game-dark);
   border-radius: 14px;
@@ -1064,17 +1065,20 @@ textarea:focus {
   box-shadow: var(--game-shadow-sm);
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   font-size: 11.5px;
   font-weight: 900;
 }
 
 .dm-map-viewport.has-cards .game-heat-legend {
   left: 282px;
+  max-width: calc(100% - 510px);
 }
 
 .legend-title {
   color: var(--game-dark);
+  white-space: nowrap;
 }
 
 .legend-chips {
@@ -1089,6 +1093,9 @@ textarea:focus {
   border: 1.5px solid var(--game-dark);
   font-size: 10px;
   font-weight: 900;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ==========================================================================

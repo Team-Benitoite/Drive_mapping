@@ -189,6 +189,27 @@ export const getInitialPan = (hasCards = true) => {
   return { x: hasCards ? 75 : 0, y: 10 };
 };
 
+export const HEAT_LEGEND_ITEMS = [
+  { label: '0件', bg: '#E2E8F0', color: '#0F172A' },
+  { label: '1〜20', bg: '#6EE7B7', color: '#0F172A' },
+  { label: '21〜40', bg: '#16A34A', color: '#FFFFFF' },
+  { label: '41〜60', bg: '#FACC15', color: '#0F172A' },
+  { label: '61〜80', bg: '#FB923C', color: '#0F172A' },
+  { label: '81〜100', bg: '#EF4444', color: '#FFFFFF' },
+  { label: '101以上', bg: '#9333EA', color: '#FFFFFF' },
+] as const;
+
+// 投稿件数ON時の分かりやすい多段階ヒートマップ色分け（6段階＋0件）
+export function heatColor(count: number): string {
+  if (count >= 101) return '#9333EA'; // 101件以上: ロイヤルパープル（最高ランク）
+  if (count >= 81) return '#EF4444';  // 81〜100件: ホットレッド
+  if (count >= 61) return '#FB923C';  // 61〜80件: ビビッドオレンジ
+  if (count >= 41) return '#FACC15';  // 41〜60件: レモンイエロー
+  if (count >= 21) return '#16A34A';  // 21〜40件: ディープグリーン
+  if (count >= 1) return '#6EE7B7';   // 1〜20件: ライトミントグリーン
+  return '#E2E8F0';                   // 0件: 未投稿（クールグレー）
+}
+
 export default function JapanMap({
   counts = {},
   topPrefectures = [],
@@ -733,16 +754,6 @@ export default function JapanMap({
     return buildGoogleMapsSearchUrl(`${prefName} ${item.title}`.trim());
   }
 
-  // 投稿件数ON時の分かりやすい多段階ヒートマップ色分け
-  function heatColor(count: number) {
-    if (count <= 0) return '#E2E8F0'; // 0件: 未投稿（クールグレー）
-    if (count <= 2) return '#6EE7B7'; // 1〜2件: ライトミントグリーン
-    if (count <= 5) return '#16A34A'; // 3〜5件: ディープグリーン（視認性向上）
-    if (count <= 10) return '#FACC15'; // 6〜10件: レモンイエロー
-    if (count <= 20) return '#FB923C'; // 11〜20件: ビビッドオレンジ
-    return '#EF4444';                  // 21件以上: ホットレッド
-  }
-
   function coordsToPoints(coords: string) {
     const values = coords.split(',');
     const points = [];
@@ -831,7 +842,7 @@ export default function JapanMap({
               className="is-map-control"
               title="投稿件数ヒートマップ切り替え"
               description="日本地図の各都道府県マスの色分けモードを切り替えるスイッチです。"
-              usage="OFFでは地方別のカラー、ONにすると投稿件数に応じた色（0件〜21件以上）に変化し、人気エリアや未開拓エリアが一目で分かります。"
+              usage="OFFでは地方別のカラー、ONにすると投稿件数に応じた色（0件・1〜20・21〜40・41〜60・61〜80・81〜100・101以上）に変化し、人気エリアや未開拓エリアが一目で分かります。"
             />
           </div>
         )}
@@ -1042,12 +1053,15 @@ export default function JapanMap({
           <div className="game-heat-legend" aria-label="投稿件数カラー凡例">
             <span className="legend-title">投稿件数:</span>
             <div className="legend-chips">
-              <span className="legend-chip" style={{ backgroundColor: '#E2E8F0', color: '#0F172A' }}>0件</span>
-              <span className="legend-chip" style={{ backgroundColor: '#6EE7B7', color: '#0F172A' }}>1-2</span>
-              <span className="legend-chip" style={{ backgroundColor: '#16A34A', color: '#FFFFFF' }}>3-5</span>
-              <span className="legend-chip" style={{ backgroundColor: '#FACC15', color: '#0F172A' }}>6-10</span>
-              <span className="legend-chip" style={{ backgroundColor: '#FB923C', color: '#FFFFFF' }}>11-20</span>
-              <span className="legend-chip" style={{ backgroundColor: '#EF4444', color: '#FFFFFF' }}>21+</span>
+              {HEAT_LEGEND_ITEMS.map((item) => (
+                <span
+                  key={item.label}
+                  className="legend-chip"
+                  style={{ backgroundColor: item.bg, color: item.color }}
+                >
+                  {item.label}
+                </span>
+              ))}
             </div>
           </div>
         )}
