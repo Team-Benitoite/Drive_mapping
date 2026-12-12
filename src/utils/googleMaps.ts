@@ -6,9 +6,6 @@ const DIRECTIONS_URL = 'https://www.google.com/maps/dir/';
 const EMBED_DIRECTIONS_URL =
   'https://www.google.com/maps/embed/v1/directions';
 
-export const GOOGLE_MAPS_AUTO_START_LABEL = 'Googleマップ指定のスタート地点';
-export const GOOGLE_MAPS_AUTO_GOAL_LABEL = 'Googleマップ指定のゴール地点';
-
 interface DirectionsParts {
   origin: string;
   destination: string;
@@ -19,6 +16,7 @@ export interface ParsedRoutePointInfo {
   label: string;
   address: string;
   prefectureCode: string;
+  coords?: { lat: number; lng: number } | null;
 }
 
 export interface ParsedGoogleMapsRoute {
@@ -37,20 +35,16 @@ export interface ParsedGoogleMapsRoute {
   detectedSubPrefectureCodes: string[];
 }
 
-export function isAutoPlaceholderPointLabel(value: string | null | undefined): boolean {
-  const trimmed = String(value || '').trim();
-  return (
-    trimmed === GOOGLE_MAPS_AUTO_START_LABEL ||
-    trimmed === GOOGLE_MAPS_AUTO_GOAL_LABEL
-  );
+export interface ExpandedGoogleMapsResponse {
+  expandedUrl: string;
+  ogTitle: string;
+  ogDescription: string;
 }
 
 function pointLocation(point: RouteLocationPoint): string {
   const address = String(point?.address || '').trim();
   if (address) return address;
-  const label = String(point?.label || '').trim();
-  if (!label || isAutoPlaceholderPointLabel(label)) return '';
-  return label;
+  return String(point?.label || '').trim();
 }
 
 export function getRouteLocations(
@@ -263,7 +257,7 @@ export function parseCoordinateText(
 function parseCoordinateWithLabel(
   value: string,
 ): { coords: { lat: number; lng: number }; label: string } | null {
-  const trimmed = value.replace(/^loc:/i, '').trim();
+  const trimmed = value.replace(/^(?:via|loc):/i, '').trim();
   const labeledMatch = trimmed.match(
     /^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*\((.+)\)$/,
   );
@@ -291,19 +285,40 @@ function extractExactPinCoordinates(rawUrl: string): { lat: number; lng: number 
   return parseCoordinateText(`${lastMatch[1]},${lastMatch[2]}`);
 }
 
-function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
-  let text = String(rawSegment || '').trim();
-  if (!text) {
-    return { label: '', address: '', prefectureCode: '' };
+function extractDirDataWaypointCoords(
+  rawUrl: string,
+): { lat: number; lng: number }[] {
+  const matches = Array.from(
+    rawUrl.matchAll(/!2m2!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g),
+  );
+  return matches
+    .map((m) => parseCoordinateText(`${m[2]},${m[1]}`))
+    .filter((item): item is { lat: number; lng: number } => Boolean(item));
+}
+
+export function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
+  let text = String(rawSegment || '')
+    .replace(/^(?:via|loc):/i, '')
+    .trim();
+  if (!text || text === "''" || text === '""') {
+    return { label: '', address: '', prefectureCode: '', coords: null };
   }
 
+  let coords: { lat: number; lng: number } | null = null;
   const labeledCoords = parseCoordinateWithLabel(text);
   if (labeledCoords) {
+    coords = labeledCoords.coords;
     text = labeledCoords.label;
   }
 
-  if (parseCoordinateText(text)) {
-    return { label: text, address: '', prefectureCode: '' };
+  const directCoords = parseCoordinateText(text);
+  if (directCoords) {
+    return {
+      label: text,
+      address: '',
+      prefectureCode: '',
+      coords: directCoords,
+    };
   }
 
   const cleaned = text
@@ -311,7 +326,7 @@ function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
     .trim();
 
   if (!cleaned) {
-    return { label: '', address: '', prefectureCode: '' };
+    return { label: '', address: '', prefectureCode: '', coords };
   }
 
   let label = cleaned;
@@ -371,6 +386,7 @@ function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
     label,
     address,
     prefectureCode,
+    coords,
   };
 }
 
@@ -523,11 +539,36 @@ export function parseGoogleMapsRouteUrl(
       }
     }
 
-    const startPoint = rawStart ? extractPlaceAndAddress(rawStart) : null;
-    const goalPoint = rawGoal ? extractPlaceAndAddress(rawGoal) : null;
+    const startPointRaw = rawStart ? extractPlaceAndAddress(rawStart) : null;
+    const startPoint =
+      startPointRaw && (startPointRaw.label || startPointRaw.address)
+        ? startPointRaw
+        : null;
+
+    const goalPointRaw = rawGoal ? extractPlaceAndAddress(rawGoal) : null;
+    const goalPoint =
+      goalPointRaw && (goalPointRaw.label || goalPointRaw.address)
+        ? goalPointRaw
+        : null;
+
     const waypointPoints = rawWaypoints
       .map((wp) => extractPlaceAndAddress(wp))
       .filter((point) => Boolean(point.label || point.address));
+
+    const dataWaypointCoords = extractDirDataWaypointCoords(trimmed);
+    const orderedPoints = [startPoint, ...waypointPoints, goalPoint].filter(
+      (pt): pt is ParsedRoutePointInfo => Boolean(pt),
+    );
+    if (
+      dataWaypointCoords.length > 0 &&
+      dataWaypointCoords.length === orderedPoints.length
+    ) {
+      orderedPoints.forEach((pt, idx) => {
+        if (!pt.coords) {
+          pt.coords = dataWaypointCoords[idx];
+        }
+      });
+    }
 
     const start = startPoint?.label || '';
     const goal = goalPoint?.label || '';
@@ -535,10 +576,15 @@ export function parseGoogleMapsRouteUrl(
 
     const labeledQueryCoords = rawGoal ? parseCoordinateWithLabel(rawGoal)?.coords : null;
     const goalCoords =
+      goalPoint?.coords ||
       labeledQueryCoords ||
       parseCoordinateText(rawGoal) ||
       extractExactPinCoordinates(trimmed) ||
       extractCoordinatesFromPathAt(url.pathname);
+
+    if (goalPoint && !goalPoint.coords && goalCoords) {
+      goalPoint.coords = goalCoords;
+    }
 
     const destinationAddressCandidate =
       goalPoint?.address ||
@@ -575,4 +621,76 @@ export function parseGoogleMapsRouteUrl(
   } catch {
     return emptyResult;
   }
+}
+
+export function parseGoogleMapsMetadataFallback(
+  ogTitle: string,
+  ogDescription: string,
+): {
+  startPoint: ParsedRoutePointInfo | null;
+  goalPoint: ParsedRoutePointInfo | null;
+} {
+  const cleanedTitle = String(ogTitle || '')
+    .replace(/\s*[-–|]\s*Google\s*(?:Maps|マップ)\s*$/i, '')
+    .trim();
+
+  if (!cleanedTitle) {
+    return { startPoint: null, goalPoint: null };
+  }
+
+  const routeSplit =
+    cleanedTitle.match(/^(.+?)\s+から\s+(.+)$/) ||
+    cleanedTitle.match(/^(.+?)\s+to\s+(.+)$/i);
+
+  if (routeSplit) {
+    const startPoint = extractPlaceAndAddress(routeSplit[1]);
+    const goalPoint = extractPlaceAndAddress(routeSplit[2]);
+    return {
+      startPoint: startPoint.label || startPoint.address ? startPoint : null,
+      goalPoint: goalPoint.label || goalPoint.address ? goalPoint : null,
+    };
+  }
+
+  const placeText = [cleanedTitle, ogDescription]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join(' · ')
+    .replace(/\s*·\s*/g, ' ');
+  const goalPoint = extractPlaceAndAddress(placeText || cleanedTitle);
+  return {
+    startPoint: null,
+    goalPoint: goalPoint.label || goalPoint.address ? goalPoint : null,
+  };
+}
+
+export async function expandShortenedGoogleMapsUrl(
+  rawUrl: string,
+): Promise<ExpandedGoogleMapsResponse> {
+  const response = await fetch('/api/expand-maps-url', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ url: rawUrl }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    expandedUrl?: string;
+    ogTitle?: string;
+    ogDescription?: string;
+    error?: string;
+  };
+
+  if (!response.ok || !payload.expandedUrl) {
+    throw new Error(
+      payload.error ||
+        '短縮URLを展開できませんでした。Googleマップの長いURLを貼り付けるか、手動で地点を入力してください。',
+    );
+  }
+
+  return {
+    expandedUrl: payload.expandedUrl,
+    ogTitle: payload.ogTitle || '',
+    ogDescription: payload.ogDescription || '',
+  };
 }

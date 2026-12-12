@@ -44,7 +44,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['*.config.{js,ts}'],
+    files: ['*.config.{js,ts}', 'server.ts'],
     languageOptions: {
       globals: {
         ...globals.node,

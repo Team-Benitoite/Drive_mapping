@@ -28,7 +28,7 @@ const FAQ_ITEMS: FaqItem[] = [
     category: 'ルート作成',
     question: 'GoogleマップのルートURLはどうやって貼り付けますか？',
     answer:
-      'Googleマップで出発地・経由地・目的地を指定してルートを検索した状態で、URL（https://www.google.com/maps/dir/... や短縮URL https://maps.app.goo.gl/...）をコピーし、投稿作成画面の「GoogleマップのルートURL」欄に貼り付けて「使用する（ルート情報を反映）」を押してください。標準の経路URLであればスタート・中間・ゴール地点が自動で読み取られ、短縮URLの場合もルートリンクが設定されてスタート・ゴール地点が自動入力されます（反映後に地点名を自由に編集できます）。',
+      'Googleマップで出発地・経由地・目的地を指定してルートを検索した状態で、URL（https://www.google.com/maps/dir/... や短縮URL https://maps.app.goo.gl/...）をコピーし、投稿作成画面の「GoogleマップのルートURL」欄に貼り付けて「使用する（ルート情報を反映）」を押してください。短縮URLも含めて実際のスタート・中間・ゴール地点の名称と住所が自動取得・反映され、URL連携中は手動編集がロックされます。各地点を手動で編集したい場合は「設定しているURLを解除」ボタンを押してください。',
   },
   {
     id: 'likes-vs-favorites',

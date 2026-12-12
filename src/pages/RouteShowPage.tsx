@@ -5,10 +5,11 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   buildGoogleMapsDirectionsUrl,
   buildGoogleMapsEmbedUrl,
+  getRouteGoogleMapsUrl,
   getSafeGoogleMapsUrl,
 } from '../utils/googleMaps';
 import { getPrefectureName } from '../utils/prefectures';
-import { getPublicPhotoUrl, isOwner, likeCount } from '../utils/routeData';
+import { getPublicPhotoUrl, isOwner } from '../utils/routeData';
 import { getAuthHref, Link, navigate } from '../utils/navigation';
 import type { PointType } from '../types/database';
 import type { RouteDetail } from '../types/models';
@@ -253,7 +254,9 @@ export default function RouteShowPage({ id }: { id: number }) {
       .map((prefecture) => getPrefectureName(prefecture.prefecture_code)) || [];
   const googleMapsDirectionsUrl = buildGoogleMapsDirectionsUrl(route);
   const googleMapsSharedUrl = getSafeGoogleMapsUrl(route.google_maps_url);
-  const primaryMapsUrl = googleMapsSharedUrl || googleMapsDirectionsUrl;
+  const isUrlRegisteredRoute = Boolean(googleMapsSharedUrl);
+  const manualMapsUrl =
+    googleMapsDirectionsUrl || getRouteGoogleMapsUrl(route);
   const googleMapsEmbedUrl = buildGoogleMapsEmbedUrl(
     route,
     googleMapsApiKey,
@@ -304,10 +307,23 @@ export default function RouteShowPage({ id }: { id: number }) {
             className={`like-heart-btn ${liked ? 'is-active' : ''}`}
             aria-pressed={liked}
           >
-            <span aria-hidden="true">{liked ? '♥' : '♡'}</span>
-            <span>
-              {liked ? 'いいね済み' : 'いいね'} ({likeCount(route)})
-            </span>
+            <svg
+              className="like-heart-icon"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill={liked ? 'currentColor' : 'none'}
+              aria-hidden="true"
+            >
+              <path
+                d="M12 20.5C12 20.5 4 14.9 4 9.2C4 6.4 6.2 4.3 8.8 4.3C10.4 4.3 11.4 5.1 12 6.2C12.6 5.1 13.6 4.3 15.2 4.3C17.8 4.3 20 6.4 20 9.2C20 14.9 12 20.5 12 20.5Z"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{liked ? 'いいね済み' : 'いいね'}</span>
           </button>
           {owner && (
             <>
@@ -464,85 +480,87 @@ export default function RouteShowPage({ id }: { id: number }) {
             </p>
           </section>
 
-          <section className="panel">
+          <section className="panel google-maps-panel">
             <div className="heading-with-help section-heading-with-help">
-              <h2>ルート</h2>
+              <h2 className="google-maps-title">経路情報</h2>
               <HelpTip
-                title="ルート地点一覧"
-                description="スタート地点・中間地点（経由スポット）・ゴール地点の順番を示しています。"
-                usage="各スポット名と住所をもとに、下のGoogle Maps経路とあわせて道順を確認できます。"
+                title="経路情報"
+                description={
+                  isUrlRegisteredRoute
+                    ? 'Googleマップの共有URLから登録されたドライブ経路情報です。'
+                    : '投稿者が手動で入力したスタート地点・中間地点・ゴール地点の経路情報です。'
+                }
+                usage={
+                  isUrlRegisteredRoute
+                    ? '「Googleマップで登録地点を表示」ボタンを押すと、別タブでGoogleマップが開き、実際のルートを確認できます。'
+                    : '登録された地点一覧とあわせて「手動入力した登録地点を表示」ボタンを押すと、別タブでGoogleマップが開きます。'
+                }
               />
             </div>
-            {route.route_points?.length ? (
-              <ol className="point-list">
-                {route.route_points.map((point, index) => (
-                  <li key={`${point.point_type}-${index}`}>
-                    <strong>{pointLabel[point.point_type] || '地点'}:</strong>{' '}
-                    {point.label || pointLabel[point.point_type] || '地点'}
-                    <div className="meta">
-                      {point.address || '住所未入力'}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="meta">ルート情報は登録されていません。</p>
-            )}
-          </section>
 
-          {primaryMapsUrl && (
-            <section className="panel google-maps-panel">
-              <div className="google-maps-heading">
-                <div>
-                  <div className="heading-with-help">
-                    <h2 className="google-maps-title">Google Maps経路</h2>
-                    <HelpTip
-                      title="Google Maps経路"
-                      description="保存されたGoogleマップURL（短縮URL含む）や登録された地点情報から、実際の地図ルートを開くためのエリアです。"
-                      usage="「登録地点を表示」ボタンを押すと、別タブでGoogleマップが開きます。"
-                    />
-                  </div>
-                  <p className="meta">
-                    保存されたGoogleマップURLまたは登録地点からルートを確認できます。
-                  </p>
-                </div>
-                <div className="actions">
+            {isUrlRegisteredRoute ? (
+              <div className="route-info-url-block">
+                <p className="meta route-info-mode-note">
+                  Googleマップの共有URLで登録されたコースです。下のボタンから登録地点・ルートを確認できます。
+                </p>
+                <div className="route-info-url-action">
                   <a
-                    href={primaryMapsUrl}
-                    className="button"
+                    href={googleMapsSharedUrl}
+                    className="button route-info-primary-btn"
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    登録地点を表示
+                    🗺️ Googleマップで登録地点を表示
                   </a>
-                  {googleMapsSharedUrl &&
-                    googleMapsDirectionsUrl &&
-                    googleMapsDirectionsUrl !== googleMapsSharedUrl && (
-                      <a
-                        href={googleMapsDirectionsUrl}
-                        className="button secondary"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        登録地点から経路を開く
-                      </a>
-                    )}
                 </div>
               </div>
+            ) : (
+              <div className="route-info-manual-block">
+                <p className="meta route-info-mode-note">
+                  手動入力で登録されたルート地点一覧です。
+                </p>
+                {route.route_points?.length ? (
+                  <ol className="point-list">
+                    {route.route_points.map((point, index) => (
+                      <li key={`${point.point_type}-${index}`}>
+                        <strong>{pointLabel[point.point_type] || '地点'}:</strong>{' '}
+                        {point.label || pointLabel[point.point_type] || '地点'}
+                        <div className="meta">
+                          {point.address || '住所未入力'}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="meta">経路情報は登録されていません。</p>
+                )}
+                {manualMapsUrl && (
+                  <div className="actions route-info-manual-actions">
+                    <a
+                      href={manualMapsUrl}
+                      className="button"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      🗺️ 手動入力した登録地点を表示
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
 
-              {googleMapsEmbedUrl && (
-                <div className="google-maps-embed">
-                  <iframe
-                    title={`${route.title}のGoogle Maps経路`}
-                    src={googleMapsEmbedUrl}
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                    allowFullScreen
-                  />
-                </div>
-              )}
-            </section>
-          )}
+            {googleMapsEmbedUrl && (
+              <div className="google-maps-embed">
+                <iframe
+                  title={`${route.title}の経路情報`}
+                  src={googleMapsEmbedUrl}
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                />
+              </div>
+            )}
+          </section>
         </div>
 
         <aside className="panel">
