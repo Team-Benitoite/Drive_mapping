@@ -1338,82 +1338,73 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 </p>
               )}
 
-              {form.googleMapsUrl.trim() && (
-                <div className="gmaps-parse-preview">
-                  {!parsedGoogleMaps.isValidGoogleMapsUrl ? (
-                    <p className="gmaps-parse-warning">
-                      有効なGoogleマップのHTTPS URLを入力してください（google.co.jp/maps、maps.app.goo.gl、goo.gl/maps）。
-                    </p>
-                  ) : parsedGoogleMaps.isShortenedUrl ? (
-                    !mapsApplyMessage && (
-                      <div className="gmaps-parse-notice">
-                        <p>
-                          短縮URLを認識しました。「URLを使用（ルート情報を反映）」を押すとこのURLがGoogleマップリンクとして設定されます（スタート地点とゴール地点は下の欄に入力してください）。
-                        </p>
-                      </div>
-                    )
-                  ) : parsedGoogleMaps.hasParsedRoute ? (
-                    <div className="gmaps-parse-result">
-                      <div className="gmaps-parse-title">
-                        URLから検出されたルート情報
-                      </div>
-                      <div className="gmaps-parse-points">
-                        <div className="gmaps-parse-point">
-                          <span className="gmaps-parse-badge is-start">
-                            🚩 出発地
-                          </span>
-                          <span>
-                            {parsedGoogleMaps.start || '未指定'}
-                            {parsedGoogleMaps.startPoint?.address &&
-                            parsedGoogleMaps.startPoint.address !==
-                              parsedGoogleMaps.start
-                              ? `（${parsedGoogleMaps.startPoint.address}）`
-                              : ''}
-                          </span>
+              {form.googleMapsUrl.trim() &&
+                (!parsedGoogleMaps.isValidGoogleMapsUrl ||
+                  (!parsedGoogleMaps.isShortenedUrl &&
+                    parsedGoogleMaps.hasParsedRoute)) && (
+                  <div className="gmaps-parse-preview">
+                    {!parsedGoogleMaps.isValidGoogleMapsUrl ? (
+                      <p className="gmaps-parse-warning">
+                        有効なGoogleマップのHTTPS URLを入力してください（google.co.jp/maps、maps.app.goo.gl、goo.gl/maps）。
+                      </p>
+                    ) : (
+                      <div className="gmaps-parse-result">
+                        <div className="gmaps-parse-title">
+                          URLから検出されたルート情報
                         </div>
-                        {parsedGoogleMaps.waypointPoints.length > 0 && (
+                        <div className="gmaps-parse-points">
                           <div className="gmaps-parse-point">
-                            <span className="gmaps-parse-badge is-middle">
-                              📍 経由地
+                            <span className="gmaps-parse-badge is-start">
+                              🚩 出発地
                             </span>
                             <span>
-                              {parsedGoogleMaps.waypointPoints
-                                .map((wp) =>
-                                  wp.address && wp.address !== wp.label
-                                    ? `${wp.label}（${wp.address}）`
-                                    : wp.label,
-                                )
-                                .join(' → ')}
+                              {parsedGoogleMaps.start || '未指定'}
+                              {parsedGoogleMaps.startPoint?.address &&
+                              parsedGoogleMaps.startPoint.address !==
+                                parsedGoogleMaps.start
+                                ? `（${parsedGoogleMaps.startPoint.address}）`
+                                : ''}
                             </span>
                           </div>
-                        )}
-                        <div className="gmaps-parse-point">
-                          <span className="gmaps-parse-badge is-goal">
-                            🏁 到着地
-                          </span>
-                          <span>
-                            {parsedGoogleMaps.goal || '未指定'}
-                            {parsedGoogleMaps.goalPoint?.address &&
-                            parsedGoogleMaps.goalPoint.address !==
-                              parsedGoogleMaps.goal
-                              ? `（${parsedGoogleMaps.goalPoint.address}）`
-                              : ''}
-                          </span>
+                          {parsedGoogleMaps.waypointPoints.length > 0 && (
+                            <div className="gmaps-parse-point">
+                              <span className="gmaps-parse-badge is-middle">
+                                📍 経由地
+                              </span>
+                              <span>
+                                {parsedGoogleMaps.waypointPoints
+                                  .map((wp) =>
+                                    wp.address && wp.address !== wp.label
+                                      ? `${wp.label}（${wp.address}）`
+                                      : wp.label,
+                                  )
+                                  .join(' → ')}
+                              </span>
+                            </div>
+                          )}
+                          <div className="gmaps-parse-point">
+                            <span className="gmaps-parse-badge is-goal">
+                              🏁 到着地
+                            </span>
+                            <span>
+                              {parsedGoogleMaps.goal || '未指定'}
+                              {parsedGoogleMaps.goalPoint?.address &&
+                              parsedGoogleMaps.goalPoint.address !==
+                                parsedGoogleMaps.goal
+                                ? `（${parsedGoogleMaps.goalPoint.address}）`
+                                : ''}
+                            </span>
+                          </div>
                         </div>
+                        {mapsApplyStatus !== 'success' && (
+                          <p className="gmaps-parse-hint">
+                            ※「URLを使用（ルート情報を反映）」ボタンを押すと、下の入力欄に反映されます。
+                          </p>
+                        )}
                       </div>
-                      {mapsApplyStatus !== 'success' && (
-                        <p className="gmaps-parse-hint">
-                          ※「URLを使用（ルート情報を反映）」ボタンを押すと、下の入力欄に反映されます。
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="gmaps-parse-warning">
-                      URLから地点名を直接判別できませんでした。「URLを使用（ルート情報を反映）」で座標から住所を取得するか、下の欄に直接入力してください。
-                    </p>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
             </div>
 
             <div className="form-field">
