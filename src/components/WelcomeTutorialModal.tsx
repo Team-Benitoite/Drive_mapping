@@ -5,7 +5,7 @@ export const WELCOME_TUTORIAL_STORAGE_KEY = 'dm_welcome_tutorial_seen_v1';
 
 export interface WelcomeTutorialModalProps {
   open: boolean;
-  onClose: (dontShowAgain: boolean) => void;
+  onClose: () => void;
 }
 
 interface TutorialPointItem {
@@ -223,7 +223,6 @@ export default function WelcomeTutorialModal({
 }: WelcomeTutorialModalProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [direction, setDirection] = useState<'next' | 'prev'>('next');
-  const [dontShowAgain, setDontShowAgain] = useState(true);
 
   const totalSteps = TUTORIAL_STEPS.length;
   const currentStep = TUTORIAL_STEPS[stepIndex];
@@ -234,7 +233,6 @@ export default function WelcomeTutorialModal({
     if (!open) return;
     setStepIndex(0);
     setDirection('next');
-    setDontShowAgain(true);
   }, [open]);
 
   const handlePrev = useCallback(() => {
@@ -245,7 +243,7 @@ export default function WelcomeTutorialModal({
 
   const handleNext = useCallback(() => {
     if (isLast) {
-      onClose(true);
+      onClose();
       return;
     }
     setDirection('next');
@@ -257,7 +255,7 @@ export default function WelcomeTutorialModal({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
-        onClose(dontShowAgain);
+        onClose();
         return;
       }
 
@@ -279,7 +277,7 @@ export default function WelcomeTutorialModal({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [dontShowAgain, handleNext, handlePrev, isFirst, isLast, onClose, open]);
+  }, [handleNext, handlePrev, isFirst, isLast, onClose, open]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -289,7 +287,7 @@ export default function WelcomeTutorialModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="tutorial-modal-heading"
-      onClick={() => onClose(dontShowAgain)}
+      onClick={() => onClose()}
     >
       <div
         className="tutorial-modal-card"
@@ -307,7 +305,7 @@ export default function WelcomeTutorialModal({
           <button
             type="button"
             className="tutorial-close-btn"
-            onClick={() => onClose(dontShowAgain)}
+            onClick={() => onClose()}
             aria-label="スキップして閉じる"
             title="スキップして閉じる"
           >
@@ -384,15 +382,6 @@ export default function WelcomeTutorialModal({
           </div>
         </div>
 
-        <label className="tutorial-dismiss-check">
-          <input
-            type="checkbox"
-            checked={dontShowAgain}
-            onChange={(event) => setDontShowAgain(event.target.checked)}
-          />
-          <span>次回から自動で表示しない</span>
-        </label>
-
         <div className="tutorial-nav-actions">
           <button
             type="button"
@@ -407,7 +396,7 @@ export default function WelcomeTutorialModal({
             <button
               type="button"
               className="tutorial-nav-btn is-start"
-              onClick={() => onClose(true)}
+              onClick={() => onClose()}
             >
               さっそく始める！
             </button>

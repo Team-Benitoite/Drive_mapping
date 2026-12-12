@@ -35,13 +35,11 @@ export default function HomePage() {
     }
   }, [isPasswordRecovery]);
 
-  const handleCloseTutorial = useCallback((dontShowAgain: boolean) => {
-    if (dontShowAgain) {
-      try {
-        window.localStorage.setItem(WELCOME_TUTORIAL_STORAGE_KEY, '1');
-      } catch {
-        // ストレージ制限環境では閉じた状態のみ反映
-      }
+  const handleCloseTutorial = useCallback(() => {
+    try {
+      window.localStorage.setItem(WELCOME_TUTORIAL_STORAGE_KEY, '1');
+    } catch {
+      // ストレージ制限環境では閉じた状態のみ反映
     }
     setTutorialOpen(false);
   }, []);

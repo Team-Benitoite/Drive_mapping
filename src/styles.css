@@ -4519,34 +4519,12 @@ button.tutorial-dot.is-active {
   box-shadow: none;
 }
 
-.tutorial-dismiss-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin: 0 auto;
-  padding: 4px 8px;
-  font-size: 14.5px;
-  font-weight: 800;
-  color: #334155;
-  cursor: var(--cursor-pointer);
-  user-select: none;
-}
-
-.tutorial-dismiss-check input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--game-blue);
-  box-shadow: none;
-  cursor: var(--cursor-pointer);
-}
-
 .tutorial-nav-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  margin-top: 4px;
 }
 
 button.tutorial-nav-btn {
