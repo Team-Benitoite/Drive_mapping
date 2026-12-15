@@ -1611,7 +1611,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                   <HelpTip
                     title="サブ都道府県（任意・複数選択可）"
                     description="県境をまたぐルートで、メイン以外に経由・関連する都道府県を追加登録できる項目です。"
-                    usage="先にメイン都道府県を選ぶとロックが解除されます。経由する都道府県にチェックを入れると、それらの県の検索や地図カウントにも表示されます。"
+                    usage="メイン都道府県を選ぶと、経由する都道府県も登録できます。サブ都道府県は投稿一覧の検索対象ですが、トップページの地図の投稿件数には含まれません。"
                   />
                 </span>
                 <div className="sub-pref-actions">

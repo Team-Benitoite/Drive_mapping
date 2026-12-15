@@ -11,13 +11,16 @@ const user = {
   created_at: '2026-01-01T00:00:00Z',
 };
 
-function makeRoute(id: number, code: number, title: string, likes = 0) {
+function makeRoute(id: number, code: number, title: string, likes = 0, subCodes: number[] = []) {
   return {
     id, user_id: userId, title, prefecture_code: code,
     summary: null, description: null, address: null, site_url: null,
     google_maps_url: null, created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
-    route_points: [], route_photos: [], route_prefectures: [],
+    route_points: [], route_photos: [],
+    route_prefectures: (subCodes.length ? [code, ...subCodes] : []).map((prefecture_code) => ({
+      prefecture_code, is_main: prefecture_code === code,
+    })),
     route_likes: Array.from({ length: likes }, () => ({ user_id: userId })),
   };
 }
@@ -54,6 +57,12 @@ async function mockApi(page: Page, options: { liked?: boolean; slowTokyo?: boole
       if (state.failFavorite) return reply({ message: '保存できませんでした', code: '42501' }, 403);
       state.routes[0].route_likes = request.method() === 'POST' ? [{ user_id: userId }] : [];
       return reply([]);
+    }
+    if (url.pathname === '/rest/v1/route_prefectures') {
+      const code = Number(url.searchParams.get('prefecture_code')?.replace('eq.', ''));
+      return reply(state.routes
+        .filter((row) => row.route_prefectures.some((pref) => pref.prefecture_code === code))
+        .map((row) => ({ route_id: row.id })));
     }
     if (url.pathname === '/rest/v1/routes') {
       state.queries.push(url);
@@ -146,6 +155,40 @@ test('メニューのカスタムクリックでもSPA遷移と認証復帰先�
   expect(new URL(page.url()).searchParams.get('returnTo')).toBe('/routes?prefecture_code=13');
 });
 
+async function openHomeMap(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('dm_welcome_tutorial_seen_v1', '1'));
+  await page.goto('/');
+}
+
+test('トップ地図はメイン都道府県だけを集計し、サブ都道府県でも検索できる', async ({ page }) => {
+  const state = await mockApi(page);
+  state.routes = [
+    makeRoute(1, 13, '東京のルート'),
+    makeRoute(2, 14, '県境をまたぐルート', 3, [13, 12]),
+  ];
+  await openHomeMap(page);
+  await expect(page.locator('.game-card-title').first()).toHaveText('県境をまたぐルート');
+  await page.locator('.heat-toggle-btn').click();
+  const tokyo = page.getByRole('button', { name: '東京都', exact: true });
+  const kanagawa = page.getByRole('button', { name: '神奈川県', exact: true });
+  const chiba = page.getByRole('button', { name: '千葉県', exact: true });
+  await expect(kanagawa.locator('polygon')).toHaveAttribute('fill', '#6EE7B7');
+  await expect(chiba.locator('polygon')).toHaveAttribute('fill', '#E2E8F0');
+
+  await kanagawa.dispatchEvent('mouseover');
+  await expect(page.locator('.pref-hover-count')).toHaveText('投稿: 1件');
+  await tokyo.dispatchEvent('mouseover');
+  await expect(page.locator('.pref-hover-count')).toHaveText('投稿: 1件');
+  await expect(page.locator('.pref-hover-route-title')).toHaveText('東京のルート');
+  await chiba.dispatchEvent('mouseover');
+  await expect(page.locator('.pref-hover-count')).toHaveText('投稿: 0件');
+
+  await chiba.press('Enter');
+  await expect(page).toHaveURL(/prefecture_code=12/);
+  await expect(page.getByText('県境をまたぐルート', { exact: true })).toBeVisible();
+  await expect(page.getByText('東京のルート', { exact: true })).toHaveCount(0);
+});
+
 test('地図は全都道府県と既存スキーマからの人気順表示を維持する', async ({ page }) => {
   const state = await mockApi(page);
   state.routes = Array.from({ length: 1000 }, (_, index) => makeRoute(index + 1, 13, `東京${index}`));
@@ -154,25 +197,29 @@ test('地図は全都道府県と既存スキーマからの人気順表示を�
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
-  await page.goto('/');
-  await expect(page.locator('.map-top-popup')).toHaveCount(2);
-  await expect(page.locator('.popup-title').first()).toHaveText('人気ルート');
+  await openHomeMap(page);
+  await expect(page.locator('.game-card-title')).toHaveText(['人気ルート', '東京0']);
   expect(state.queries.some((url) => url.searchParams.get('offset') === '1000')).toBe(true);
   expect(state.queries.every((url) => {
     const select = url.searchParams.get('select') || '';
     return select.includes('route_likes(user_id)') && !select.includes('photo_path') && !select.includes('like_count');
   })).toBe(true);
-  const codes = await page.locator('polygon').evaluateAll((polygons) => polygons.map((polygon) => polygon.getAttribute('data-pref')));
-  expect(new Set(codes).size).toBe(47);
-  await page.getByRole('button', { name: '投稿件数 OFF' }).click();
-  await expect(page.getByRole('button', { name: '投稿件数 ON' })).toHaveAttribute('aria-pressed', 'true');
+  const names = await page.locator('.game-pref-group').evaluateAll((groups) =>
+    groups.map((group) => group.getAttribute('aria-label')?.split('（')[0]));
+  expect(new Set(names).size).toBe(47);
+  const heatToggle = page.locator('.heat-toggle-btn');
+  await heatToggle.click();
+  await expect(heatToggle).toHaveAttribute('aria-pressed', 'true');
   const stage = page.locator('.dm-map-stage');
+  const readZoom = () => stage.evaluate((element) =>
+    Number((element as HTMLElement).style.transform.match(/scale\(([\d.]+)\)/)?.[1]));
+  const initialZoom = await readZoom();
   await page.locator('.dm-map-viewport').dispatchEvent('wheel', { deltaY: -100 });
-  await expect(stage).toHaveAttribute('style', /scale\(1\.12\)/);
+  await expect.poll(readZoom).toBeCloseTo(initialZoom * 1.12);
   expect(consoleErrors).toEqual([]);
   await page.getByRole('button', { name: 'リセット' }).click();
-  await expect(stage).toHaveAttribute('style', /scale\(1\)/);
-  await page.locator('polygon[data-pref="14"]').focus();
+  await expect.poll(readZoom).toBe(initialZoom);
+  await page.getByRole('button', { name: '神奈川県', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/prefecture_code=14/);
 });

@@ -64,7 +64,6 @@ export default function HomePage() {
             .from('routes')
             .select(`
               id, title, prefecture_code, address, google_maps_url,
-              route_prefectures(prefecture_code, is_main),
               route_points(label, address, sort_order),
               route_likes(user_id),
               route_photos(storage_path, thumb_path, sort_order)
@@ -79,15 +78,14 @@ export default function HomePage() {
           loadedCount += rows.length;
 
           for (const route of rows) {
-            const prefCodes = Array.from(
-              new Set(
-                [
-                  route.prefecture_code,
-                  ...(route.route_prefectures || []).map((pref) => pref.prefecture_code),
-                ].filter((code): code is number => Number.isFinite(code) && code > 0),
-              ),
-            );
+            const code = route.prefecture_code;
+            if (!Number.isInteger(code) || code < 1 || code > 47) continue;
+            nextCounts[code] = (nextCounts[code] || 0) + 1;
+
             const likeCount = (route.route_likes || []).length;
+            const previous = popularByPrefecture.get(code);
+            if (previous && previous.like_count >= likeCount) continue;
+
             const photo = (route.route_photos || [])[0];
             const imageUrl =
               getPublicPhotoUrl(photo?.thumb_path || photo?.storage_path) || null;
@@ -99,20 +97,14 @@ export default function HomePage() {
               prefecture_name: getPrefectureName(route.prefecture_code),
             });
 
-            for (const code of prefCodes) {
-              nextCounts[code] = (nextCounts[code] || 0) + 1;
-              const previous = popularByPrefecture.get(code);
-              if (!previous || likeCount > previous.like_count) {
-                popularByPrefecture.set(code, {
-                  route_id: route.id,
-                  prefecture_code: code,
-                  title: route.title,
-                  like_count: likeCount,
-                  image_url: imageUrl,
-                  google_maps_url: mapsUrl,
-                });
-              }
-            }
+            popularByPrefecture.set(code, {
+              route_id: route.id,
+              prefecture_code: code,
+              title: route.title,
+              like_count: likeCount,
+              image_url: imageUrl,
+              google_maps_url: mapsUrl,
+            });
           }
           if (rows.length < pageSize) break;
         }
@@ -130,17 +122,7 @@ export default function HomePage() {
             right.like_count - left.like_count ||
             left.prefecture_code - right.prefecture_code,
         );
-        const topUniqueRoutes: TopPrefecture[] = [];
-        const seenRouteIds = new Set<number>();
-        for (const item of sortedCandidates) {
-          if (item.route_id !== undefined) {
-            if (seenRouteIds.has(item.route_id)) continue;
-            seenRouteIds.add(item.route_id);
-          }
-          topUniqueRoutes.push(item);
-          if (topUniqueRoutes.length >= 3) break;
-        }
-        setTopPrefectures(topUniqueRoutes);
+        setTopPrefectures(sortedCandidates.slice(0, 3));
       } catch (fetchError) {
         if (!cancelled) setError(getErrorMessage(fetchError, '投稿データの取得に失敗しました。'));
       } finally {
@@ -159,7 +141,7 @@ export default function HomePage() {
           <h1>全国ドライブマップ</h1>
           <HelpTip
             title="全国ドライブマップ（TOP画面）"
-            description="日本全国の都道府県ごとのドライブコースを探せるメインマップ画面です。"
+            description="日本全国の都道府県ごとのドライブコースを探せるメインマップ画面です。投稿件数はメイン都道府県だけに加算されます。"
             usage="気になる都道府県マスをクリックするとその地域の投稿一覧へ移動します。盤面はドラッグで移動でき、マウスホイールや右下ボタン（スマホは2本指ピンチ）で拡大・縮小できます。"
           />
         </div>
