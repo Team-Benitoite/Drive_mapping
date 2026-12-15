@@ -3,6 +3,7 @@ import { prefectures } from './prefectures';
 export interface AddressLookupResult {
   address: string;
   prefectureCode: string;
+  name?: string;
 }
 
 export function matchPrefectureCodeFromAddress(addressText: string): string {
@@ -17,10 +18,7 @@ export function matchPrefectureCodeFromAddress(addressText: string): string {
   return '';
 }
 
-function buildJapaneseAddressFromNominatim(data: {
-  display_name?: string;
-  address?: Record<string, string | undefined>;
-}): string {
+function buildJapaneseAddressFromNominatim(data: GeocodingResult): string {
   const parts = data.address;
   if (parts) {
     const state = parts.province || parts.state || '';
@@ -31,13 +29,15 @@ function buildJapaneseAddressFromNominatim(data: {
       parts.municipality ||
       parts.county ||
       '';
-    const wardOrDistrict = parts.city_district || parts.suburb || parts.quarter || '';
+    const wardOrDistrict = parts.city_district || '';
     const neighborhood = parts.neighbourhood || parts.hamlet || '';
-    const road = parts.road || '';
+    // A nearby highway is often the nearest mapped object, not the postal address.
+    const road = parts.house_number || !state ? parts.road : '';
     const houseNumber = parts.house_number || '';
 
     const segments: string[] = [];
-    for (const seg of [state, city, wardOrDistrict, neighborhood, road]) {
+    const county = parts.town || parts.village ? parts.county : '';
+    for (const seg of [state, county, city, wardOrDistrict, parts.suburb, parts.quarter, neighborhood, road]) {
       if (seg && !segments.includes(seg)) {
         segments.push(seg);
       }
@@ -59,41 +59,59 @@ function buildJapaneseAddressFromNominatim(data: {
   return cleaned || display;
 }
 
-export async function reverseGeocodeToJapaneseAddress(
+interface GeocodingResult {
+  display_name?: string;
+  name?: string;
+  address?: Record<string, string | undefined>;
+}
+
+const geocodingCache = new Map<string, AddressLookupResult>();
+let nextLookupAt = 0;
+
+async function lookupPlace(url: URL): Promise<AddressLookupResult> {
+  const cached = geocodingCache.get(url.href);
+  if (cached) return cached;
+
+  // Space requests for routes with multiple stops and reuse repeated locations.
+  const startAt = Math.max(Date.now(), nextLookupAt);
+  nextLookupAt = startAt + 1100;
+  if (startAt > Date.now()) {
+    await new Promise(resolve => window.setTimeout(resolve, startAt - Date.now()));
+  }
+  const response = await fetch(url, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error('住所を取得できませんでした。');
+  const payload = await response.json() as GeocodingResult | GeocodingResult[];
+  const data = Array.isArray(payload) ? payload[0] : payload;
+  const address = data && buildJapaneseAddressFromNominatim(data);
+  if (!address) throw new Error('この地点の住所を特定できませんでした。');
+
+  const result = { address, name: data.name, prefectureCode: matchPrefectureCodeFromAddress(address) };
+  geocodingCache.set(url.href, result);
+  return result;
+}
+
+export function reverseGeocodeToJapaneseAddress(
   lat: number,
   lng: number,
+  includePlaceName = false,
 ): Promise<AddressLookupResult> {
   const url = new URL('https://nominatim.openstreetmap.org/reverse');
-  url.searchParams.set('format', 'jsonv2');
-  url.searchParams.set('lat', String(lat));
-  url.searchParams.set('lon', String(lng));
-  url.searchParams.set('accept-language', 'ja');
-  url.searchParams.set('zoom', '16');
+  url.search = new URLSearchParams({
+    format: 'jsonv2', lat: String(lat), lon: String(lng), 'accept-language': 'ja',
+    zoom: includePlaceName ? '18' : '16',
+  }).toString();
+  return lookupPlace(url);
+}
 
-  const response = await fetch(url.toString(), {
-    headers: {
-      Accept: 'application/json',
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error('住所の逆ジオコーディングに失敗しました。');
-  }
-
-  const data = (await response.json()) as {
-    display_name?: string;
-    address?: Record<string, string | undefined>;
-  };
-
-  const address = buildJapaneseAddressFromNominatim(data);
-  if (!address) {
-    throw new Error('この位置から住所を特定できませんでした。');
-  }
-
-  return {
-    address,
-    prefectureCode: matchPrefectureCodeFromAddress(address),
-  };
+export function lookupAddressByPlaceName(name: string): Promise<AddressLookupResult> {
+  const url = new URL('https://nominatim.openstreetmap.org/search');
+  url.search = new URLSearchParams({
+    format: 'jsonv2', q: name, 'accept-language': 'ja', addressdetails: '1', countrycodes: 'jp', limit: '1',
+  }).toString();
+  return lookupPlace(url);
 }
 
 export async function lookupAddressByPostalCode(

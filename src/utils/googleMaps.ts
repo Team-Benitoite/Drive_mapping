@@ -123,6 +123,7 @@ export function buildGoogleMapsEmbedUrl(
 }
 
 function isKnownGoogleMapsHost(url: URL): boolean {
+  if (url.username || url.password || url.port) return false;
   const hostname = url.hostname.toLowerCase();
   if (hostname === 'maps.app.goo.gl' || hostname === 'app.goo.gl') {
     return true;
@@ -131,7 +132,7 @@ function isKnownGoogleMapsHost(url: URL): boolean {
     return url.pathname.startsWith('/maps');
   }
   const googleDomain =
-    /(^|\.)google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(hostname);
+    /^(?:www\.|maps\.)?google\.(?:com|[a-z]{2}|(?:co|com)\.[a-z]{2})$/.test(hostname);
   if (!googleDomain) return false;
 
   return hostname.startsWith('maps.google.') || url.pathname.startsWith('/maps');
@@ -157,7 +158,7 @@ export function normalizeGoogleMapsUrlInput(
   if (!/^https?:\/\/\S+$/i.test(candidate)) {
     const embeddedMatch = candidate.match(/https?:\/\/[^\s<>"']+/i);
     if (embeddedMatch) {
-      candidate = embeddedMatch[0].replace(/[。、」】）)]+$/, '');
+      candidate = embeddedMatch[0].replace(/[。、」】）]+$/, '');
     } else if (
       /^(?:maps\.app\.goo\.gl|app\.goo\.gl|goo\.gl\/maps|g\.co\/maps|(?:www\.|maps\.)?google\.[a-z]{2,}(?:\.[a-z]{2,})?\/maps|maps\.google\.[a-z]{2,}(?:\.[a-z]{2,})?)/i.test(
         candidate,
@@ -270,30 +271,44 @@ function parseCoordinateWithLabel(
   return null;
 }
 
-function extractCoordinatesFromPathAt(pathname: string): { lat: number; lng: number } | null {
-  const atMatch = pathname.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
-  if (!atMatch) return null;
-  return parseCoordinateText(`${atMatch[1]},${atMatch[2]}`);
+function extractPinCoordinates(rawUrl: string): { lat: number; lng: number }[] {
+  // Desktop Maps stores longitude first. Shared Android routes store latitude first.
+  const pins = rawUrl.matchAll(
+    /!2m2!1d(-?[\d.]+)!2d(-?[\d.]+)|!3d(-?[\d.]+)!4d(-?[\d.]+)/g,
+  );
+  const coords = [];
+  for (const pin of pins) {
+    const point = parseCoordinateText(pin[1] ? pin[2] + ',' + pin[1] : pin[3] + ',' + pin[4]);
+    if (point) coords.push(point);
+  }
+  return coords;
 }
 
-function extractExactPinCoordinates(rawUrl: string): { lat: number; lng: number } | null {
-  const matches = Array.from(
-    rawUrl.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g),
-  );
-  if (!matches.length) return null;
-  const lastMatch = matches[matches.length - 1];
-  return parseCoordinateText(`${lastMatch[1]},${lastMatch[2]}`);
-}
+function splitJapaneseAddress(text: string): { label: string; address: string } {
+  const postal = text.match(/〒\s*[0-9０-９]{3}[-－ー]?[0-9０-９]{4}/);
+  const prefecture = prefectures
+    .filter(pref => text.includes(pref.name))
+    .sort((a, b) => text.indexOf(a.name) - text.indexOf(b.name))[0];
+  if (!postal && !prefecture) return { label: text, address: '' };
 
-function extractDirDataWaypointCoords(
-  rawUrl: string,
-): { lat: number; lng: number }[] {
-  const matches = Array.from(
-    rawUrl.matchAll(/!2m2!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g),
-  );
-  return matches
-    .map((m) => parseCoordinateText(`${m[2]},${m[1]}`))
-    .filter((item): item is { lat: number; lng: number } => Boolean(item));
+  // Japanese links occur both as "駅名、〒... 住所" and "〒... 住所 駅名".
+  const boundary = postal?.index ?? text.indexOf(prefecture!.name);
+  const before = text.slice(0, boundary).replace(/[\s、,]+$/, '').replace(/[\s、,]+(?:日本|Japan)$/i, '').trim();
+  const address = text.slice(boundary + (postal?.[0].length ?? 0)).replace(/^[\s、,]+/, '');
+  if (!address) return { label: before, address: '' };
+  if (before) return { label: before, address };
+
+  // Leave spaces inside a multi-word place name intact.
+  const parts = address.split(/[\s、,]+/);
+  const addressPart = parts[0];
+  const hasLocality = /[市区郡町村0-9０-９]/.test(addressPart.slice(prefecture?.name.length ?? 0));
+  if (hasLocality && parts.length > 1 && !/^[0-9０-９一二三四五六七八九十]+(?:丁目|番|号|[-－−])/.test(parts[1])) {
+    return { label: parts.slice(1).join(' '), address: addressPart };
+  }
+  if (!postal && !hasLocality && parts.length === 1) {
+    return { label: text, address: '' };
+  }
+  return { label: address, address };
 }
 
 export function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo {
@@ -329,57 +344,7 @@ export function extractPlaceAndAddress(rawSegment: string): ParsedRoutePointInfo
     return { label: '', address: '', prefectureCode: '', coords };
   }
 
-  let label = cleaned;
-  let address = '';
-
-  const postalMatch = cleaned.match(/〒\s*\d{3}-?\d{4}/);
-  if (postalMatch && postalMatch.index !== undefined) {
-    const beforePostal = cleaned
-      .slice(0, postalMatch.index)
-      .replace(/[、,\s]+$/g, '')
-      .trim();
-    const afterPostal = cleaned
-      .slice(postalMatch.index + postalMatch[0].length)
-      .replace(/^[、,\s]+/g, '')
-      .trim();
-
-    if (beforePostal && afterPostal) {
-      label = beforePostal;
-      address = afterPostal;
-    } else if (afterPostal) {
-      label = afterPostal;
-      address = afterPostal;
-    } else if (beforePostal) {
-      label = beforePostal;
-    }
-  } else {
-    let earliestPrefIndex = -1;
-    for (const prefecture of prefectures) {
-      const idx = cleaned.indexOf(prefecture.name);
-      if (idx !== -1 && (earliestPrefIndex === -1 || idx < earliestPrefIndex)) {
-        earliestPrefIndex = idx;
-      }
-    }
-
-    if (earliestPrefIndex > 0) {
-      const beforePref = cleaned.slice(0, earliestPrefIndex);
-      const hasSeparator = /[、,\s]$/.test(beforePref);
-      const trimmedBefore = beforePref.replace(/[、,\s]+$/g, '').trim();
-      const addrPart = cleaned.slice(earliestPrefIndex).trim();
-
-      if (hasSeparator && trimmedBefore) {
-        label = trimmedBefore;
-        address = addrPart;
-      } else {
-        label = cleaned;
-        address = addrPart;
-      }
-    } else if (earliestPrefIndex === 0) {
-      label = cleaned;
-      address = cleaned;
-    }
-  }
-
+  const { label, address } = splitJapaneseAddress(cleaned);
   const prefectureCode = matchPrefectureCodeFromAddress(address || label);
 
   return {
@@ -435,12 +400,12 @@ export function parseGoogleMapsRouteUrl(
     const destinationParam = url.searchParams.get('destination');
     const waypointsParam = url.searchParams.get('waypoints');
     if (originParam || destinationParam) {
-      rawStart = originParam ? decodeLocationSegment(originParam) : '';
-      rawGoal = destinationParam ? decodeLocationSegment(destinationParam) : '';
+      rawStart = originParam?.trim() || '';
+      rawGoal = destinationParam?.trim() || '';
       if (waypointsParam) {
         rawWaypoints = waypointsParam
           .split('|')
-          .map((item) => decodeLocationSegment(item))
+          .map((item) => item.trim())
           .filter(Boolean);
       }
     }
@@ -450,9 +415,9 @@ export function parseGoogleMapsRouteUrl(
       const saddr = url.searchParams.get('saddr');
       const daddr = url.searchParams.get('daddr');
       if (saddr || daddr) {
-        rawStart = saddr ? decodeLocationSegment(saddr) : '';
+        rawStart = saddr?.trim() || '';
         if (daddr) {
-          const parts = decodeLocationSegment(daddr)
+          const parts = daddr
             .split(/\s+to:/i)
             .map((part) => part.trim())
             .filter(Boolean);
@@ -535,8 +500,16 @@ export function parseGoogleMapsRouteUrl(
       const queryParam =
         url.searchParams.get('query') || url.searchParams.get('q');
       if (queryParam) {
-        rawGoal = decodeLocationSegment(queryParam);
+        rawGoal = queryParam.trim();
       }
+    }
+
+    const pins = extractPinCoordinates(trimmed);
+    if (!rawStart && !rawGoal && pins.length >= 2 && url.pathname.includes('/maps/dir/')) {
+      const stops = pins.map(pin => String(pin.lat) + ',' + String(pin.lng));
+      rawStart = stops[0];
+      rawGoal = stops[stops.length - 1];
+      rawWaypoints = stops.slice(1, -1);
     }
 
     const startPointRaw = rawStart ? extractPlaceAndAddress(rawStart) : null;
@@ -555,18 +528,15 @@ export function parseGoogleMapsRouteUrl(
       .map((wp) => extractPlaceAndAddress(wp))
       .filter((point) => Boolean(point.label || point.address));
 
-    const dataWaypointCoords = extractDirDataWaypointCoords(trimmed);
     const orderedPoints = [startPoint, ...waypointPoints, goalPoint].filter(
       (pt): pt is ParsedRoutePointInfo => Boolean(pt),
     );
-    if (
-      dataWaypointCoords.length > 0 &&
-      dataWaypointCoords.length === orderedPoints.length
-    ) {
-      orderedPoints.forEach((pt, idx) => {
-        if (!pt.coords) {
-          pt.coords = dataWaypointCoords[idx];
-        }
+    // Coordinate-only stops often have no corresponding data block (!1m0).
+    const namedPoints = orderedPoints.filter(point => !point.coords);
+    const pinTargets = pins.length === orderedPoints.length ? orderedPoints : namedPoints;
+    if (pins.length === pinTargets.length) {
+      pinTargets.forEach((point, index) => {
+        point.coords ??= pins[index];
       });
     }
 
@@ -574,17 +544,8 @@ export function parseGoogleMapsRouteUrl(
     const goal = goalPoint?.label || '';
     const waypoints = waypointPoints.map((point) => point.label);
 
-    const labeledQueryCoords = rawGoal ? parseCoordinateWithLabel(rawGoal)?.coords : null;
-    const goalCoords =
-      goalPoint?.coords ||
-      labeledQueryCoords ||
-      parseCoordinateText(rawGoal) ||
-      extractExactPinCoordinates(trimmed) ||
-      extractCoordinatesFromPathAt(url.pathname);
-
-    if (goalPoint && !goalPoint.coords && goalCoords) {
-      goalPoint.coords = goalCoords;
-    }
+    // The @lat,lng value is the camera center, not the destination.
+    const goalCoords = goalPoint?.coords || (!orderedPoints.length && pins.length === 1 ? pins[0] : null);
 
     const destinationAddressCandidate =
       goalPoint?.address ||
@@ -668,6 +629,7 @@ export async function expandShortenedGoogleMapsUrl(
 ): Promise<ExpandedGoogleMapsResponse> {
   const response = await fetch('/api/expand-maps-url', {
     method: 'POST',
+    signal: AbortSignal.timeout(12000),
     headers: {
       'Content-Type': 'application/json',
     },

@@ -22,6 +22,7 @@ import {
   type ParsedRoutePointInfo,
 } from '../utils/googleMaps';
 import {
+  lookupAddressByPlaceName,
   lookupAddressByPostalCode,
   reverseGeocodeToJapaneseAddress,
 } from '../utils/addressLookup';
@@ -630,25 +631,20 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
     });
   }
 
-  async function enrichPointFromCoords(
-    point: ParsedRoutePointInfo | null,
-  ): Promise<ParsedRoutePointInfo | null> {
-    if (!point) return null;
-    const isCoordLabel = Boolean(parseCoordinateText(point.label));
-    if (!point.coords || (point.address && !isCoordLabel && point.prefectureCode)) {
+  async function fillMissingAddress(point: ParsedRoutePointInfo): Promise<ParsedRoutePointInfo> {
+    if (point.address || !point.label || /^(現在地|自分の現在地|your location|my location)$/i.test(point.label)) {
       return point;
     }
-
     try {
-      const geo = await reverseGeocodeToJapaneseAddress(
-        point.coords.lat,
-        point.coords.lng,
-      );
+      const isCoordinate = Boolean(parseCoordinateText(point.label));
+      const geo = point.coords
+        ? await reverseGeocodeToJapaneseAddress(point.coords.lat, point.coords.lng, isCoordinate)
+        : await lookupAddressByPlaceName(point.label);
       return {
-        label: isCoordLabel ? geo.address : point.label || geo.address,
-        address: point.address || geo.address,
-        prefectureCode: point.prefectureCode || geo.prefectureCode,
-        coords: point.coords,
+        ...point,
+        label: isCoordinate ? geo.name || geo.address : point.label,
+        address: geo.address,
+        prefectureCode: geo.prefectureCode || point.prefectureCode,
       };
     } catch {
       return point;
@@ -656,6 +652,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
   }
 
   async function handleUseGoogleMapsUrl() {
+    if (applyingMapsUrl || submitting) return;
     const rawInput = form.googleMapsUrl.trim();
     const normalizedUrl = normalizeGoogleMapsUrlInput(rawInput);
     setMapsApplyMessage('');
@@ -736,12 +733,16 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         };
       }
 
-      resolvedStartPoint = await enrichPointFromCoords(resolvedStartPoint);
+      const needsAddress = [resolvedStartPoint, ...parsed.waypointPoints, resolvedGoalPoint]
+        .some(point => point && !point.address);
+      if (resolvedStartPoint) resolvedStartPoint = await fillMissingAddress(resolvedStartPoint);
       for (const wp of parsed.waypointPoints) {
-        resolvedWaypoints.push((await enrichPointFromCoords(wp)) || wp);
+        resolvedWaypoints.push(await fillMissingAddress(wp));
       }
-      resolvedGoalPoint = await enrichPointFromCoords(resolvedGoalPoint);
+      if (resolvedGoalPoint) resolvedGoalPoint = await fillMissingAddress(resolvedGoalPoint);
 
+      // A newer draft can be restored while the Maps request is still running.
+      if (formRef.current.googleMapsUrl !== form.googleMapsUrl) return;
       const hasResolvedStart = Boolean(
         resolvedStartPoint &&
           (resolvedStartPoint.label.trim() || resolvedStartPoint.address.trim()),
@@ -788,15 +789,14 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         if (resolvedStartPoint) {
           next.startLabel = resolvedStartPoint.label;
           next.startAddress = resolvedStartPoint.address;
-        } else if (hasResolvedGoal) {
-          next.startLabel = '';
-          next.startAddress = '';
         }
 
-        next.middlePoints = resolvedWaypoints.map((wp) => ({
-          label: wp.label,
-          address: wp.address,
-        }));
+        if (hasResolvedStart || resolvedWaypoints.length) {
+          next.middlePoints = resolvedWaypoints.map((wp) => ({
+            label: wp.label,
+            address: wp.address,
+          }));
+        }
 
         if (resolvedGoalPoint) {
           next.goalLabel = resolvedGoalPoint.label;
@@ -826,21 +826,25 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         return next;
       });
 
-      syncMiddlePointKeys(nextMiddleKeys);
+      if (hasResolvedStart || resolvedWaypoints.length) syncMiddlePointKeys(nextMiddleKeys);
 
-      if (hasResolvedStart && hasResolvedGoal) {
+      const complete = resolvedStartPoint?.address && resolvedGoalPoint?.address &&
+        resolvedWaypoints.every(point => point.address);
+      if (complete) {
         urlLockedRef.current = true;
         setUrlLocked(true);
         setMapsApplyStatus('success');
         setMapsApplyMessage(
-          'GoogleマップURLから実際のスタート地点・ゴール地点の名称と住所を自動取得し、反映しました。URL連携中は手動編集がロックされます。',
+          needsAddress
+            ? '各地点を反映しました。住所を補った地点があるので、投稿前にルート設定をご確認ください。'
+            : 'ルート設定に各地点の名前と住所を反映しました。',
         );
       } else {
         urlLockedRef.current = false;
         setUrlLocked(false);
         setMapsApplyStatus('notice');
         setMapsApplyMessage(
-          'URLから地点情報を反映しましたが、スタート地点とゴール地点の両方がURLに含まれていないためロックは行っていません。未入力の地点を手動で補完してください。',
+          '取得できた地点情報を反映しました。ルート設定で未入力の地点名・住所を確認してください。',
         );
       }
     } finally {
@@ -1089,7 +1093,10 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
         goalAddress: goalPoint?.address || '',
       };
 
-      const shouldLockInitial = Boolean(loadedValues.googleMapsUrl.trim());
+      const shouldLockInitial = Boolean(
+        loadedValues.googleMapsUrl.trim() && loadedValues.startAddress && loadedValues.goalAddress &&
+        middlePoints.every(point => point.address),
+      );
       isDirtyRef.current = false;
       setSubmitAttempted(false);
       formRef.current = loadedValues;
@@ -1125,8 +1132,8 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
       return '目的地のサイトはURL形式で入力してください。';
     }
     const normalizedMapsUrl = normalizeGoogleMapsUrlInput(form.googleMapsUrl);
-    if (normalizedMapsUrl.length > 2048) {
-      return 'Google Maps共有URLは2048文字以内にしてください。';
+    if (normalizedMapsUrl.length > 16384) {
+      return 'Google Maps共有URLは16384文字以内にしてください。';
     }
     if (!isGoogleMapsUrl(normalizedMapsUrl)) {
       return 'Google Maps共有URLには、Google Mapsの共有画面でコピーしたHTTPS URLを入力してください。';
@@ -1249,6 +1256,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (applyingMapsUrl || submitting) return;
     setError('');
     setSubmitAttempted(true);
 
@@ -1379,6 +1387,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                   type="button"
                   className="draft-clear-btn"
                   onClick={handleClearForm}
+                  disabled={applyingMapsUrl || submitting}
                 >
                   入力内容をクリア
                 </button>
@@ -1396,7 +1405,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 </label>
                 <HelpTip
                   title="GoogleマップのルートURL（任意）"
-                  description="Googleマップアプリやブラウザで作成したルートの共有URL（短縮URL https://maps.app.goo.gl/... や通常URL https://www.google.com/maps/dir/...）を貼り付けて「使用する（ルート情報を反映）」を押すと、実際のスタート・中間・ゴール地点の名称や住所が自動取得・反映され、誤編集を防ぐため各地点欄がロックされます。"
+                  description="Googleマップの共有リンクや通常のルートURLから、各地点の名前と住所を取り込みます。住所が見つからない場合はルート設定で補えます。"
                   usage="Googleマップで出発地と目的地を設定して「共有」→「リンクをコピー」でURLを取得し、ここに貼り付けて「使用する（ルート情報を反映）」ボタンを押してください。手動で修正したい場合は、下の「設定しているURLを解除」ボタンからいつでも解除できます。"
                 />
               </div>
@@ -1405,13 +1414,13 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                   id="route-gmaps-url"
                   type="text"
                   inputMode="url"
-                  maxLength={2048}
+                  disabled={applyingMapsUrl || submitting}
                   value={form.googleMapsUrl}
                   onChange={(event) => {
                     const nextVal = event.target.value;
                     setMapsApplyMessage('');
                     setMapsApplyStatus(null);
-                    if (!nextVal.trim() && urlLocked) {
+                    if (urlLocked) {
                       urlLockedRef.current = false;
                       setUrlLocked(false);
                     }
@@ -1429,7 +1438,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                   type="button"
                   className="gmaps-use-btn"
                   onClick={() => void handleUseGoogleMapsUrl()}
-                  disabled={applyingMapsUrl}
+                  disabled={applyingMapsUrl || submitting}
                 >
                   {applyingMapsUrl
                     ? '解析・反映中...'
@@ -1437,7 +1446,9 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 </button>
               </div>
               <small className="gmaps-url-helper">
-                ※ GoogleマップのURL（短縮URL含む）を入力して「使用する（ルート情報を反映）」を押すと、実際のスタート・中間・ゴール地点の名称と住所が自動取得され、手動編集がロックされます（下の「設定しているURLを解除」ボタンでいつでも手動編集に戻せます）。
+                「使用する」を押すと、出発地・経由地・目的地を順番に入力します。URLに住所がない場合は
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+                のデータで補います。取得できない項目は手動で入力できます。
               </small>
 
               {mapsApplyMessage && mapsApplyStatus && (
@@ -1450,6 +1461,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
               )}
 
               {form.googleMapsUrl.trim() &&
+                !mapsApplyStatus &&
                 (!parsedGoogleMaps.isValidGoogleMapsUrl ||
                   (!parsedGoogleMaps.isShortenedUrl &&
                     parsedGoogleMaps.hasParsedRoute)) && (
@@ -1507,11 +1519,9 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                             </span>
                           </div>
                         </div>
-                        {mapsApplyStatus !== 'success' && (
-                          <p className="gmaps-parse-hint">
-                            ※「URLを使用（ルート情報を反映）」ボタンを押すと、下の入力欄に反映されます。
-                          </p>
-                        )}
+                        <p className="gmaps-parse-hint">
+                          「使用する」を押すと、下の入力欄に反映されます。
+                        </p>
                       </div>
                     )}
                   </div>
@@ -1728,6 +1738,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                   <button
                     type="button"
                     className="gmaps-unlock-btn"
+                    disabled={applyingMapsUrl}
                     onClick={handleUnlockGoogleMapsUrl}
                   >
                     設定しているURLを解除
@@ -1739,7 +1750,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
               </div>
             ) : (
               <p className="route-settings-note">
-                ※ 上の「GoogleマップのルートURL」から「使用する（ルート情報を反映）」を押すと、実際の各地点が自動反映されて手動入力がロックされます（URL設定後も「設定しているURLを解除」ボタンでいつでも手動編集に戻せます）。手動で登録する場合は下の各欄に直接入力してください。
+                地点名と住所を入力してください。Googleマップから取り込んだ内容もここで確認できます。
               </p>
             )}
 
@@ -1760,14 +1771,14 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 <input
                   type="text"
                   value={form.startLabel}
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onChange={(event) => updateField('startLabel', event.target.value)}
                   placeholder="地点名（例: 東京駅丸の内口）"
                 />
                 <input
                   type="text"
                   value={form.startAddress}
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onChange={(event) =>
                     updateField('startAddress', event.target.value)
                   }
@@ -1775,7 +1786,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 />
                 <PointAddressAutofill
                   pointLabel="スタート地点"
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onApplyAddress={(address, prefCode) =>
                     applyFixedPointAddress('startAddress', address, prefCode)
                   }
@@ -1807,7 +1818,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                       <input
                         type="text"
                         value={point.label}
-                        disabled={urlLocked}
+                        disabled={urlLocked || applyingMapsUrl}
                         onChange={(event) =>
                           updateMiddlePoint(index, 'label', event.target.value)
                         }
@@ -1816,7 +1827,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                       <input
                         type="text"
                         value={point.address}
-                        disabled={urlLocked}
+                        disabled={urlLocked || applyingMapsUrl}
                         onChange={(event) =>
                           updateMiddlePoint(index, 'address', event.target.value)
                         }
@@ -1824,7 +1835,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                       />
                       <PointAddressAutofill
                         pointLabel={`中間地点${index + 1}`}
-                        disabled={urlLocked}
+                        disabled={urlLocked || applyingMapsUrl}
                         onApplyAddress={(address, prefCode) =>
                           applyMiddlePointAddressByKey(pointKey, address, prefCode)
                         }
@@ -1832,7 +1843,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                       <button
                         type="button"
                         className="danger-button"
-                        disabled={urlLocked}
+                        disabled={urlLocked || applyingMapsUrl}
                         onClick={() => removeMiddlePoint(index)}
                       >
                         削除
@@ -1843,7 +1854,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 <button
                   type="button"
                   className="add-middle-btn"
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onClick={addMiddlePoint}
                 >
                   ＋ 中間地点を追加
@@ -1866,14 +1877,14 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 <input
                   type="text"
                   value={form.goalLabel}
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onChange={(event) => updateField('goalLabel', event.target.value)}
                   placeholder="地点名（例: 〇〇展望灯台）"
                 />
                 <input
                   type="text"
                   value={form.goalAddress}
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onChange={(event) =>
                     updateField('goalAddress', event.target.value)
                   }
@@ -1881,7 +1892,7 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
                 />
                 <PointAddressAutofill
                   pointLabel="ゴール地点"
-                  disabled={urlLocked}
+                  disabled={urlLocked || applyingMapsUrl}
                   onApplyAddress={(address, prefCode) =>
                     applyFixedPointAddress('goalAddress', address, prefCode)
                   }
@@ -1974,14 +1985,14 @@ export default function RouteFormPage({ mode, id }: RouteFormPageProps) {
             )}
 
             <div className="form-submit-row">
-              <button type="submit" disabled={submitting}>
+              <button type="submit" disabled={submitting || applyingMapsUrl}>
                 {submitting ? '保存中...' : isEditMode ? '更新する' : '投稿する'}
               </button>
               <button
                 type="button"
                 className="clear-form-btn"
                 onClick={handleClearForm}
-                disabled={submitting}
+                disabled={submitting || applyingMapsUrl}
               >
                 入力内容をクリア
               </button>
